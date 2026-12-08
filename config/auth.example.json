@@ -1,0 +1,15 @@
+{
+  "keys": [
+    {
+      "id": "k7Qm2xR9aLpT",
+      "name": "reporting-app",
+      "secretHash": "0000000000000000000000000000000000000000000000000000000000000000",
+      "allowed-targets": [
+        "^https://[a-z0-9-]+\\.example\\.com/.*$",
+        "^https://[a-z0-9-]+\\.example\\.net/.*$"
+      ],
+      "rateLimit": 60,
+      "enabled": true
+    }
+  ]
+}

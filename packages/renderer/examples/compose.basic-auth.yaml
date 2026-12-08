@@ -1,0 +1,16 @@
+# Override that turns on Gotenberg's basic authentication. Use it when the host
+# runs other applications or has untrusted users: otherwise any program on the
+# host can call Gotenberg directly, without a page2pdf API key.
+#
+#   docker compose -f compose.yaml -f compose.basic-auth.yaml up -d
+#   (or set COMPOSE_FILE=compose.yaml:compose.basic-auth.yaml in .env)
+#
+# Put PAGE2PDF_RENDERER_USER and PAGE2PDF_RENDERER_PASSWORD in this compose
+# project's .env file AND in the API's .env, and keep both files out of the
+# repository.
+services:
+  renderer:
+    environment:
+      API_ENABLE_BASIC_AUTH: "true"
+      GOTENBERG_API_BASIC_AUTH_USERNAME: ${PAGE2PDF_RENDERER_USER:?set PAGE2PDF_RENDERER_USER in .env}
+      GOTENBERG_API_BASIC_AUTH_PASSWORD: ${PAGE2PDF_RENDERER_PASSWORD:?set PAGE2PDF_RENDERER_PASSWORD in .env}

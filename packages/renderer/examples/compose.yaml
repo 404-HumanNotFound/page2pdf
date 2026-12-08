@@ -1,0 +1,60 @@
+# Example Docker Compose file for the Gotenberg renderer used by page2pdf/renderer.
+#
+# Copy this file into your deployment and review it. Do not run it from vendor/.
+# Supported Gotenberg major version: 9.
+#
+#   docker compose up -d
+#
+name: page2pdf-renderer
+
+services:
+  renderer:
+    # Web pages only (Chromium image, no LibreOffice). Pin an exact version and
+    # update monthly, or sooner for security releases.
+    image: gotenberg/gotenberg:${GOTENBERG_VERSION:-9.11.0}-chromium
+    command:
+      - gotenberg
+      # Keep equal to the API's PAGE2PDF_RENDER_TIMEOUT.
+      - --api-timeout=${GOTENBERG_API_TIMEOUT:-30s}
+      # Refuse file:// (except Gotenberg's own working files in /tmp), ftp:// and
+      # every other scheme that is not http(s), ws(s), data or blob. (ws(s) must stay:
+      # Gotenberg's pinning proxy checks each HTTPS CONNECT as wss://host/.)
+      - --chromium-deny-list=^(?!(?:https?|wss?|data|blob):|file:///tmp/).*
+      # Refuse every page, redirect and resource whose host resolves to a
+      # loopback, private, link-local (cloud metadata) or unique-local address.
+      # Gotenberg pins the checked address, so DNS rebinding cannot slip past.
+      # If a target app is internal, add a tightly anchored
+      # --chromium-allow-list=^https://app\.internal(/|$) rather than turning this off.
+      - --chromium-deny-private-ips=${GOTENBERG_DENY_PRIVATE_IPS:-true}
+      - --chromium-max-concurrency=${GOTENBERG_MAX_CONCURRENCY:-4}
+      - --chromium-max-queue-size=${GOTENBERG_MAX_QUEUE:-20}
+      - --api-body-limit=${GOTENBERG_BODY_LIMIT:-16MB}
+      # Features page2pdf never uses.
+      - --api-disable-download-from
+      - --webhook-disable
+      - --pdf-disable-routes
+      - --pdf-disable-stages
+    # Basic auth: add compose.basic-auth.yaml (see that file).
+
+    # Keep the 127.0.0.1: without it Docker publishes the port on all
+    # interfaces, and host firewalls such as ufw may not block it.
+    ports:
+      - "127.0.0.1:${GOTENBERG_PORT:-3000}:3000"
+    restart: unless-stopped
+
+    # Hardening. The image already runs as the unprivileged "gotenberg" user,
+    # with Chromium's own sandbox settings left as Gotenberg ships them.
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+    # Gotenberg writes each finished PDF to /tmp before sending it. Size this
+    # tmpfs for the largest PDFs rendered at the same time.
+    tmpfs:
+      - /tmp:size=${GOTENBERG_TMPFS_SIZE:-512m},mode=1777
+      - /home/gotenberg:size=64m,mode=1777
+    # Start with 1 GB memory and 1 CPU; raise concurrency only with memory.
+    mem_limit: ${GOTENBERG_MEMORY:-1g}
+    cpus: ${GOTENBERG_CPUS:-1}
+    pids_limit: 512
+    # No secrets other than the optional basic auth credentials belong here.

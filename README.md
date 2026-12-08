@@ -1,0 +1,92 @@
+# page2pdf
+
+A small, stateless HTTPS API: POST HTML (or a URL the API key may reach) with an API key, get a PDF streamed back. CodeIgniter 4 on the host under nginx + PHP-FPM; Gotenberg 9 (headless Chromium) in Docker, bound to `127.0.0.1` only.
+
+Spec: [page2pdf — Service Specification](https://claude.ai/artifact/TN5hZTLqmfUkUaLJrE8jK3).
+
+## Layout
+
+| Path | What |
+| --- | --- |
+| `app/` | The API: `Controllers/V1/{Render,Health}.php`, auth (`Libraries/Auth`), limits, problem+json, streaming response |
+| `packages/renderer/` | `page2pdf/renderer`, the framework-independent Composer package that talks to Gotenberg (installed via a path repository) |
+| `docker/` | Compose project for Gotenberg (`compose.yaml`, `compose.basic-auth.yaml`, `.env.example`) |
+| `bin/install-renderer.sh` | Installs/starts Gotenberg and waits until healthy |
+| `deploy/nginx/page2pdf.conf`, `deploy/php/page2pdf-fpm.conf` | Host config: bodies in memory, unbuffered PDF streaming, tmpfs temp dirs |
+| `config/auth.example.json` | API key file format |
+
+## Install
+
+```bash
+composer install --no-dev
+cp env .env                       # then set PAGE2PDF_PEPPER (php -r 'echo bin2hex(random_bytes(32)), "\n";')
+bin/install-renderer.sh           # add --basic-auth if the host has other apps or untrusted users
+```
+
+`install-renderer.sh` checks Docker, creates `docker/.env` (mode 600), pulls the pinned `gotenberg/gotenberg:9.11.0-chromium` image, starts it on `127.0.0.1:3000`, waits for `/health`, and prints the matching `.env` lines. With `--basic-auth` it generates credentials into `docker/.env`; copy them into the API's `.env`. Re-running is safe. To update Gotenberg: `bin/install-renderer.sh --version 9.x.y`.
+
+Then deploy nginx and PHP-FPM from `deploy/` (read the comments: tmpfs for `sys_temp_dir`/`upload_tmp_dir`, swap off or encrypted, `CI_ENVIRONMENT=production`).
+
+### API keys
+
+```bash
+PAGE2PDF_PEPPER=... php spark page2pdf:create-key reporting-app \
+    --target '^https://[a-z0-9-]+\.example\.com/.*$' --rate 60
+```
+
+It prints the key once (`p2p_<keyId>_<secret>`; send it to the caller out of band) and the entry to add to `auth.json`, which stores only `HMAC-SHA256(secret, PAGE2PDF_PEPPER)`. The file is read on every request: disabling or removing an entry revokes at once. Any unreadable file, bad JSON or bad pattern fails closed (500 for every call). Keep `auth.json` outside the web root.
+
+## API
+
+`POST /v1/render` — `Authorization: Bearer <key>`, `Content-Type: application/json`, optional `X-Request-Id`.
+
+```json
+{
+  "source": { "type": "html", "html": "<!doctype html>…<img src=\"logo.png\">", "assets": { "logo.png": "<base64>" } },
+  "options": { "paper": "A4", "orientation": "portrait",
+               "margins": { "top": "50mm", "bottom": "20mm", "left": "10mm", "right": "10mm" },
+               "footerHtml": "<div style=\"font-size:9pt\">Page <span class=\"pageNumber\"></span> of <span class=\"totalPages\"></span></div>",
+               "printBackground": true, "waitFor": "load", "filename": "report.pdf" }
+}
+```
+
+URL mode: `"source": { "type": "url", "url": "https://app.example.com/x?access_token=…" }`.
+
+Success: `200 application/pdf`, streamed, with `Content-Length` (treat a short body as an error), `Content-Disposition: inline; filename=…`, `X-Request-Id`. Errors are `application/problem+json`: 400 invalid body/options, 401 key, 403 target not allowed (or plain HTTP), 413 too large, 422 page failed to render, 429 rate limit (`Retry-After`), 502 renderer unavailable, 503 all render slots busy (`Retry-After`), 504 render timeout.
+
+`GET /v1/health` — `{"status":"ok","renderer":"up"}` (200) or 503.
+
+## Settings (`.env`)
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `PAGE2PDF_RENDERER_URL` | `http://127.0.0.1:3000` | Gotenberg address |
+| `PAGE2PDF_AUTH_CONFIG` | `/config/auth.json` | API keys and policies |
+| `PAGE2PDF_PEPPER` | required | HMAC secret for key hashes |
+| `PAGE2PDF_MAX_BODY_MB` | `10` | Request limit (match nginx) |
+| `PAGE2PDF_RENDER_TIMEOUT` | `30` | Seconds per render (match `GOTENBERG_API_TIMEOUT`) |
+| `PAGE2PDF_MAX_CONCURRENCY` | `4` | Renders in flight on the host |
+| `PAGE2PDF_RENDERER_USER` / `_PASSWORD` | none | Gotenberg basic auth |
+| `PAGE2PDF_TRANSFER_TIMEOUT` | `120` | Extra seconds to relay a PDF to a slow caller |
+| `PAGE2PDF_QUEUE_WAIT` | `10` | Seconds to wait for a render slot before 503 |
+| `PAGE2PDF_REQUIRE_HTTPS` | `true` | Refuse plain HTTP (set `false` only locally) |
+| `PAGE2PDF_BLOCK_PRIVATE_NETWORKS` | `false` | API-side refusal of RFC 1918/ULA targets too (Gotenberg already refuses them by default) |
+
+The last five are additions to the spec's list.
+
+## Security notes
+
+- **URL mode**: the API normalises the URL (https, lowercase host, no userinfo, port 443), matches it against the key's `allowed-targets` (PCRE, `D` modifier), and refuses hosts resolving to loopback, link-local or metadata addresses. Gotenberg runs with `--chromium-deny-private-ips`, which applies to every page, redirect and subresource, with DNS-rebinding pinning. That covers the spec's open question on redirects for internal addresses. Redirects to other *public* hosts outside the allow-list are not yet blocked.
+- **File reads**: Gotenberg's `--chromium-deny-list` refuses every scheme except http(s), ws(s), data, blob and its own `file:///tmp/`. Keep ws(s): Gotenberg's pinning proxy checks each HTTPS CONNECT as `wss://host/`.
+- The `url` header/footer placeholder is refused for URL renders. Query strings are redacted from error messages. Logs hold only request ID, key ID, sizes, duration, status and outcome.
+- Unused Gotenberg features (downloadFrom, webhooks, PDF routes and stages) are disabled. The container is read-only with tmpfs `/tmp`, `cap_drop: ALL` and `no-new-privileges`.
+- Rate limits use CodeIgniter's throttler on the configured cache (file by default). Use Redis or Memcached if several hosts share keys.
+
+## Tests
+
+```bash
+vendor/bin/phpunit                    # all suites
+vendor/bin/phpunit --testsuite E2E    # needs Gotenberg on 127.0.0.1:3000 (skipped otherwise)
+```
+
+The renderer suite runs against a fake Gotenberg (`php -S`). The E2E suite runs the real API under PHP's built-in server against the real Gotenberg.

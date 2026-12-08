@@ -1,0 +1,36 @@
+#--------------------------------------------------------------------
+# page2pdf environment. Copy to .env and keep .env out of the repository.
+#--------------------------------------------------------------------
+
+CI_ENVIRONMENT = production
+
+# Internal renderer (Gotenberg) address, bound to 127.0.0.1 only.
+PAGE2PDF_RENDERER_URL = http://127.0.0.1:3000
+
+# API keys and their policies. Keep outside the web root, readable by PHP-FPM.
+PAGE2PDF_AUTH_CONFIG = /config/auth.json
+
+# Secret used to HMAC API key secrets. Required. Generate with:
+#   php -r 'echo bin2hex(random_bytes(32)), "\n";'
+PAGE2PDF_PEPPER =
+
+# Request size limit in MB. Keep equal to nginx client_max_body_size and
+# client_body_buffer_size, and in line with PHP post_max_size.
+PAGE2PDF_MAX_BODY_MB = 10
+
+# Seconds per render. Keep equal to Gotenberg's --api-timeout.
+PAGE2PDF_RENDER_TIMEOUT = 30
+
+# Renders in flight across the host. Raise only with renderer memory.
+PAGE2PDF_MAX_CONCURRENCY = 4
+
+# Renderer basic auth, if enabled (same values as docker/.env).
+# PAGE2PDF_RENDERER_USER =
+# PAGE2PDF_RENDERER_PASSWORD =
+
+# Optional extras (defaults shown):
+# PAGE2PDF_TRANSFER_TIMEOUT = 120      # extra seconds to relay a PDF to a slow caller
+# PAGE2PDF_QUEUE_WAIT = 10             # seconds to wait for a render slot before 503
+# PAGE2PDF_REQUIRE_HTTPS = true        # false only for local development
+# PAGE2PDF_BLOCK_PRIVATE_NETWORKS = false
+# PAGE2PDF_LOCK_DIR = writable/locks
