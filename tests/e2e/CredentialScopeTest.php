@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 use Page2Pdf\Renderer\Credentials;
+use Page2Pdf\Renderer\Exception\RendererException;
 use Page2Pdf\Renderer\Renderer;
 use Page2Pdf\Renderer\RendererConfig;
 use Page2Pdf\Renderer\RenderOptions;
@@ -106,7 +107,7 @@ final class CredentialScopeTest extends TestCase
         return array_values(array_filter(explode("\n", $log), static fn (string $l): bool => str_contains($l, ' auth=[')));
     }
 
-    private function render(?Credentials $credentials): string
+    private function render(?Credentials $credentials, string $url = 'https://app.test/page'): string
     {
         $renderer = new Renderer(new RendererConfig('http://127.0.0.1:' . self::$port, renderTimeout: 30, transferTimeout: 30));
         // Gotenberg resolves the host itself on the Docker network; the policy
@@ -114,7 +115,7 @@ final class CredentialScopeTest extends TestCase
         $policy = new UrlPolicy(['^https://app\.test/.*$'], false, static fn (): array => ['93.184.216.34']);
         $pdf    = '';
         $renderer->streamUrl(
-            'https://app.test/page',
+            $url,
             $policy,
             new RenderOptions(waitFor: RenderOptions::WAIT_IDLE),
             static function (): void {},
@@ -166,6 +167,23 @@ final class CredentialScopeTest extends TestCase
             $this->assertStringContainsString('auth=[-] cookie=[-]', $seen[$request], $request);
         }
         $this->assertStringContainsString('auth=[-] cookie=[ci_session=cookie-s3cr3t]', $seen['app.test:8443 /img?from=other-port'] ?? 'missing other-port');
+    }
+
+    public function testRedirectWithinTheOriginRenders(): void
+    {
+        $this->assertStringStartsWith('%PDF-', $this->render(null, 'https://app.test/redir-self'));
+    }
+
+    public function testRedirectToAnotherOriginFailsInsteadOfPrintingAnErrorPage(): void
+    {
+        // Gotenberg reports it as the expression failing or as a plain time limit,
+        // depending on which deadline fires first. Either way: no PDF.
+        try {
+            $pdf = $this->render(null, 'https://app.test/redir');
+            $this->fail('Rendered a PDF of ' . strlen($pdf) . ' bytes instead of failing.');
+        } catch (RendererException $e) {
+            $this->assertMatchesRegularExpression('/did not stay on the requested origin|redirected to another host/', $e->getMessage());
+        }
     }
 
     public function testNextRenderStartsWithoutCredentials(): void

@@ -46,7 +46,7 @@ final class Renderer
      * @param callable(int $status, ?int $contentLength): void        $onStart  called once, before the first chunk, only on success
      * @param callable(string $chunk): bool                          $onChunk  return false to stop (e.g. the caller disconnected)
      *
-     * @throws InvalidOptionsException|RenderFailedException|RenderTimeoutException|RendererUnavailableException
+     * @throws UrlNotAllowedException|InvalidOptionsException|RenderFailedException|RenderTimeoutException|RendererUnavailableException
      */
     public function streamHtml(
         string $html,
@@ -86,6 +86,15 @@ final class Renderer
      * Renders a URL. Refused unless the policy allows it; the policy's
      * normalised URL is what is sent.
      *
+     * The final page must stay on the target URL's origin. Gotenberg blocks a
+     * redirect to a host off its allow-list, but then prints Chromium's error
+     * page as a normal PDF. So every URL render carries a waitForExpression
+     * pinning window.location.origin, and anything else fails as
+     * RenderFailedException. Same-origin redirects are fine. A failure waits
+     * out Gotenberg's --api-timeout before it's reported, and Gotenberg doesn't
+     * always say which wait gave up. So a URL render that times out reports both
+     * possible causes, and never returns the error page.
+     *
      * Credentials, when given, go only to the target URL's origin: each header
      * carries a Gotenberg scope built here from the normalised URL, and cookies
      * are host-only, Secure, HttpOnly and SameSite=Lax. Other hosts the page
@@ -113,6 +122,7 @@ final class Renderer
 
         $normalised = $policy->check($url);
         $builder    = $this->builder($options, $traceId);
+        $builder->waitForExpression(self::originExpression($normalised));
 
         if ($credentials !== null && ! $credentials->isEmpty()) {
             $host = (string) parse_url($normalised, PHP_URL_HOST);
@@ -134,7 +144,7 @@ final class Renderer
             $credentials = null;
         }
 
-        return $this->send($builder->url($normalised), $onStart, $onChunk, $credentials);
+        return $this->send($builder->url($normalised), $onStart, $onChunk, $credentials, true);
     }
 
     /**
@@ -171,6 +181,17 @@ final class Renderer
     public static function usesUrlPlaceholder(string $template): bool
     {
         return preg_match('/class\s*=\s*(?:"[^"]*\burl\b[^"]*"|\'[^\']*\burl\b[^\']*\'|url\b)/i', $template) === 1;
+    }
+
+    /**
+     * JavaScript that is true only once the page is on the normalised URL's
+     * origin (https, port 443, which UrlPolicy guarantees).
+     */
+    public static function originExpression(string $normalisedUrl): string
+    {
+        $origin = 'https://' . (string) parse_url($normalisedUrl, PHP_URL_HOST);
+
+        return 'window.location.origin === ' . json_encode($origin, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
     }
 
     /**
@@ -234,7 +255,7 @@ final class Renderer
      * @param callable(int, ?int): void $onStart
      * @param callable(string): bool    $onChunk
      */
-    private function send(RequestInterface $request, callable $onStart, callable $onChunk, #[\SensitiveParameter] ?Credentials $credentials = null): StreamResult
+    private function send(RequestInterface $request, callable $onStart, callable $onChunk, #[\SensitiveParameter] ?Credentials $credentials = null, bool $urlRender = false): StreamResult
     {
         // Gotenberg's error bodies can echo form fields, credentials included,
         // and curl messages can carry anything: scrub before anything is reported.
@@ -327,8 +348,10 @@ final class Renderer
             return new StreamResult($bytes, $contentLength, StreamResult::COMPLETE);
         }
 
+        $timedOut = sprintf('The render did not finish within %d seconds.', $this->config->renderTimeout)
+            . ($urlRender ? ' The page may have redirected to another host (often a login page) or failed to load: URL renders must stay on the requested origin.' : '');
         if ($errno === CURLE_OPERATION_TIMEDOUT) {
-            throw new RenderTimeoutException(sprintf('The render did not finish within %d seconds.', $this->config->renderTimeout));
+            throw new RenderTimeoutException($timedOut);
         }
         if ($errno !== 0 && $status === 0) {
             throw new RendererUnavailableException('The renderer could not be reached: ' . $clean($curlErr));
@@ -338,13 +361,20 @@ final class Renderer
         $detail = $credentials === null ? $clean(trim(preg_replace('/\s+/', ' ', $errorBody) ?? '')) : '';
         // Gotenberg answers 503 when its own --api-timeout expires (including a
         // waitForSelector that never matched).
+        // The origin pin never became true: the page went elsewhere (a redirect
+        // to another origin, usually a login page) or failed to load.
+        if (str_contains($errorBody, '(waitForExpression) did not become true')) {
+            throw new RenderFailedException('The page did not stay on the requested origin: it redirected to another host (often a login page) or failed to load.');
+        }
         if ($status === 503 && ($elapsed >= $this->config->renderTimeout - 1 || preg_match('/time limit|timed? ?out|deadline/i', $errorBody) === 1)) {
-            throw new RenderTimeoutException(sprintf('The render did not finish within %d seconds.', $this->config->renderTimeout));
+            throw new RenderTimeoutException($timedOut);
         }
 
         throw match (true) {
             in_array($status, [400, 409, 413, 422], true) => new RenderFailedException('The page failed to load or render' . ($detail !== '' ? ': ' . $detail : '.')),
-            in_array($status, [401, 403], true)           => new RendererUnavailableException('The renderer refused the request; check its basic auth settings.'),
+            $status === 401                               => new RendererUnavailableException('The renderer refused the request; check its basic auth settings.'),
+            // Gotenberg's answer when its allow/deny lists or private-IP rules refuse the URL.
+            $status === 403                               => new UrlNotAllowedException('The renderer refused to load the URL (its allow/deny lists or private-address rules).'),
             default                                       => new RendererUnavailableException("The renderer answered with status $status."),
         };
     }

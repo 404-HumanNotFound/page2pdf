@@ -46,6 +46,27 @@ PAGE2PDF_PEPPER=... php spark page2pdf:create-key wq-invoices \
 
 That adds `"allow-credentials": true`, `"credential-headers": ["Authorization"]` and `"credential-cookies": ["ci_session"]` to the entry. Keys without them forward nothing. Header names match case-insensitively, cookie names exactly.
 
+### Local development (lemp-development)
+
+To render sites served by the lemp-development nginx (`https://<site>.localhost`) by URL, two dev-only settings work together:
+
+1. **Gotenberg** (`docker/.env`) adds `compose.dev-lemp.yaml`. It joins the `lemp-development_lemp` network, maps each site to the `nginx` container, allow-lists those sites (they would otherwise be refused as private addresses) and ignores certificate errors, because the sites use the local development CA:
+   ```
+   COMPOSE_FILE=compose.yaml:compose.dev-lemp.yaml
+   GOTENBERG_DEV_HOST_RULES='MAP wq-invoices.localhost nginx'
+   GOTENBERG_DEV_ALLOW_LIST='^https://wq-invoices\.localhost(:|/|$)'
+   ```
+   Then run `docker compose -p page2pdf-renderer up -d --wait` from `docker/`. Keep the single quotes: Compose would otherwise expand the `$`.
+2. **The API** (`.env`): `PAGE2PDF_DEV_HOST_MAP=wq-invoices.localhost=nginx`. Inside the PHP containers every `*.localhost` name is loopback, which the URL check always refuses. This resolves the listed hosts as the nginx container instead. Loopback, link-local and metadata addresses stay refused. It's honoured only when `CI_ENVIRONMENT=development`; set anywhere else, every render fails closed (500).
+
+To add a site: append `, MAP cs.localhost nginx` to the rules, use `^https://(wq-invoices|cs)\.localhost(:|/|$)` for the allow-list, add `,cs.localhost=nginx` to the map, and give the key a matching `allowed-targets` entry.
+
+While the overlay is on:
+- **Only listed sites load as pages.** Gotenberg's allow-list restricts which URLs may be rendered, so dev URL renders of any other site get 403. The E2E URL tests skip.
+- **Redirects to other hosts fail.** An app's login redirect (for example, to `auth-server.localhost`) fails the render with 422, after Gotenberg's timeout (see "Redirects" under URL renders). Apps that answer 401 instead fail at once.
+
+Never use either setting in production.
+
 ## API
 
 `POST /v1/render` — `Authorization: Bearer <key>`, `Content-Type: application/json`, optional `X-Request-Id`.
@@ -103,7 +124,14 @@ page2pdf doesn't know any app's login scheme. It forwards whatever headers and c
 | Session cookie | the whole session; the render may also rotate the session ID or touch "last active" |
 | `Authorization: Basic …` | the password, indefinitely: last resort |
 
-**Answer 401 or 403, not a redirect to a login page**, when a print request isn't authenticated. A 4xx/5xx main page fails the render (422). A redirect to a login page would render the login page.
+**Answer 401 or 403, not a redirect to a login page**, when a print request isn't authenticated. A 4xx/5xx main page fails the render at once (422). A redirect to another host also fails (see below), but only after Gotenberg's timeout.
+
+### Redirects (URL mode)
+
+A URL render must finish on the origin it asked for. Redirects within the origin are fine. A redirect to another host fails the render, and no PDF is returned. Gotenberg does block a redirect to a host off its allow-list, but it then prints Chromium's error page as a normal PDF. So page2pdf sends every URL render with a `waitForExpression` that is true only once `window.location.origin` is the target's origin.
+
+The cost: the failure waits out Gotenberg's `--api-timeout` (30 s by default), and Gotenberg doesn't always say which wait gave up. It comes back either as 422 ("did not stay on the requested origin") or as 504, a timeout whose message names both causes. It's tested against a real Gotenberg in `tests/e2e/CredentialScopeTest.php`.
+
 
 ## Settings (`.env`)
 
@@ -126,7 +154,7 @@ The last five are additions to the spec's list.
 ## Security notes
 
 - **Forwarded credentials**: see [Credentials](#credentials-url-mode). The Docker test `tests/e2e/CredentialScopeTest.php` checks, against a real Gotenberg, that they reach the target origin only and never a subdomain, another host, a redirect target or a `fetch()`, and that the next render starts clean. Keep `--chromium-debug-protocol` off: it logs cookie and header values in full. `deploy/php/page2pdf-fpm.conf` sets `zend.exception_ignore_args` so stack traces carry no arguments.
-- **URL mode**: the API normalises the URL (https, lowercase host, no userinfo, port 443), matches it against the key's `allowed-targets` (PCRE, `D` modifier), and refuses hosts resolving to loopback, link-local or metadata addresses. Gotenberg runs with `--chromium-deny-private-ips`, which applies to every page, redirect and subresource, with DNS-rebinding pinning. That covers the spec's open question on redirects for internal addresses. Redirects to other *public* hosts outside the allow-list are not yet blocked.
+- **URL mode**: the API normalises the URL (https, lowercase host, no userinfo, port 443), matches it against the key's `allowed-targets` (PCRE, `D` modifier), and refuses hosts resolving to loopback, link-local or metadata addresses. Gotenberg runs with `--chromium-deny-private-ips`, which applies to every page, redirect and subresource, with DNS-rebinding pinning. That covers the spec's open question on redirects for internal addresses. The final page must also stay on the requested origin, so a redirect to any other host, public or private, fails the render (see [Redirects](#redirects-url-mode)). A same-origin redirect to a path outside `allowed-targets` is not caught.
 - **File reads**: Gotenberg's `--chromium-deny-list` refuses every scheme except http(s), ws(s), data, blob and its own `file:///tmp/`. Keep ws(s): Gotenberg's pinning proxy checks each HTTPS CONNECT as `wss://host/`.
 - The `url` header/footer placeholder is refused for URL renders. Query strings are redacted from error messages. Logs hold only request ID, key ID, sizes, duration, status and outcome.
 - Unused Gotenberg features (downloadFrom, webhooks, PDF routes and stages) are disabled. The container is read-only with tmpfs `/tmp`, `cap_drop: ALL` and `no-new-privileges`.

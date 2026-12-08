@@ -1,0 +1,31 @@
+# DEVELOPMENT ONLY: lets Gotenberg render sites served by lemp-development's
+# nginx (https://<site>.localhost), so URL renders work against local apps.
+# Never use it in production: it ignores certificate errors.
+#
+#   COMPOSE_FILE=compose.yaml:compose.dev-lemp.yaml    (in docker/.env)
+#   GOTENBERG_DEV_HOST_RULES=MAP wq-invoices.localhost nginx
+#   GOTENBERG_DEV_ALLOW_LIST=^https://wq-invoices\.localhost(:|/|$)
+#
+# - Joins the lemp network so "nginx" resolves to the lemp nginx container.
+# - Chromium sends each mapped *.localhost name to nginx (it would otherwise be
+#   loopback inside this container). nginx picks the site from the name (SNI and Host).
+# - The allow-list lets only those hosts past --chromium-deny-private-ips, which
+#   stays on, so mysql and the PHP containers on the same network are still refused.
+#   Anchor every alternative, e.g. ^https://(wq-invoices|cs)\.localhost(:|/|$)
+# - The sites use certificates from the local development CA, which Chromium
+#   doesn't trust, hence ignoring certificate errors.
+#
+# The page2pdf API needs the matching PAGE2PDF_DEV_HOST_MAP in its .env, e.g.
+# wq-invoices.localhost=nginx (see README, "Local development").
+services:
+  renderer:
+    environment:
+      CHROMIUM_HOST_RESOLVER_RULES: ${GOTENBERG_DEV_HOST_RULES:?set GOTENBERG_DEV_HOST_RULES in docker/.env, e.g. MAP wq-invoices.localhost nginx}
+      CHROMIUM_ALLOW_LIST: ${GOTENBERG_DEV_ALLOW_LIST:?set GOTENBERG_DEV_ALLOW_LIST in docker/.env, e.g. ^https://wq-invoices\.localhost(:|/|$)}
+      CHROMIUM_IGNORE_CERTIFICATE_ERRORS: "true"
+    networks: [default, lemp]
+
+networks:
+  lemp:
+    external: true
+    name: ${LEMP_NETWORK:-lemp-development_lemp}

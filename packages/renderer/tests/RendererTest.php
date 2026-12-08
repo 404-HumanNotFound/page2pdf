@@ -224,6 +224,43 @@ final class RendererTest extends TestCase
         ], json_decode($data['fields']['cookies'], true));
     }
 
+    public function testUrlRendersPinTheTargetOrigin(): void
+    {
+        $data = json_decode(substr($this->url('echo', null, 'https://APP.Example.com/invoices/1'), 9), true);
+        self::assertSame('window.location.origin === "https://app.example.com"', $data['fields']['waitForExpression']);
+    }
+
+    public function testHtmlRendersHaveNoOriginPin(): void
+    {
+        [, $out] = $this->html('echo');
+        self::assertArrayNotHasKey('waitForExpression', json_decode(substr($out, 9), true)['fields']);
+    }
+
+    public function testLeavingTheOriginFailsTheRender(): void
+    {
+        $this->expectException(RenderFailedException::class);
+        $this->expectExceptionMessage('did not stay on the requested origin');
+        $this->url('origin503', null);
+    }
+
+    public function testUrlTimeoutMentionsLeavingTheOrigin(): void
+    {
+        // Gotenberg often reports the origin pin giving up as a plain time limit.
+        $this->expectException(RenderTimeoutException::class);
+        $this->expectExceptionMessage('redirected to another host');
+        $this->url('deadline503', null);
+    }
+
+    public function testHtmlTimeoutDoesNot(): void
+    {
+        try {
+            $this->html('deadline503');
+            self::fail('expected timeout');
+        } catch (RenderTimeoutException $e) {
+            self::assertStringNotContainsString('redirected', $e->getMessage());
+        }
+    }
+
     public function testScopeUsesTheNormalisedHost(): void
     {
         $data = json_decode(substr($this->url('echo', self::credentials(), 'https://APP.Example.com:443/invoices/1'), 9), true);
@@ -278,6 +315,19 @@ final class RendererTest extends TestCase
         } catch (RenderFailedException $e) {
             self::assertStringContainsString('Invalid form data', $e->getMessage());
         }
+    }
+
+    public function testRendererRefusingTheUrlIsNotAllowed(): void
+    {
+        $this->expectException(UrlNotAllowedException::class);
+        $this->html('forbidden403');
+    }
+
+    public function testRendererAuthFailureIsUnavailable(): void
+    {
+        $this->expectException(RendererUnavailableException::class);
+        $this->expectExceptionMessage('basic auth');
+        $this->html('auth401');
     }
 
     public function testHealth(): void

@@ -6,6 +6,7 @@ namespace App\Controllers\V1;
 
 use App\Libraries\Auth\Authenticator;
 use App\Libraries\ConcurrencyLimiter;
+use App\Libraries\DevHostResolver;
 use App\Libraries\Exceptions\ApiProblem;
 use App\Libraries\PdfStreamResponse;
 use App\Libraries\Problem;
@@ -46,6 +47,9 @@ class Render extends Controller
                 throw new ApiProblem(403, 'HTTPS Required', 'This API is only available over HTTPS.');
             }
 
+            // Development only; fails closed (500) if set anywhere else.
+            $devResolver = DevHostResolver::fromConfig($config);
+
             $max      = $config->maxBodyBytes();
             $declared = $this->request->getHeaderLine('Content-Length');
             if ($declared !== '' && ctype_digit($declared) && (int) $declared > $max) {
@@ -73,7 +77,7 @@ class Render extends Controller
 
             $policy = null;
             if ($render->type === RenderRequest::TYPE_URL) {
-                $policy = $principal->urlPolicy($config->blockPrivateNetworks);
+                $policy = $principal->urlPolicy($config->blockPrivateNetworks, $devResolver);
                 // Refuse early, before taking a render slot. The renderer checks again.
                 $policy->check((string) $render->url);
                 if ($render->credentials !== null) {

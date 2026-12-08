@@ -30,9 +30,12 @@ final readonly class Principal
     ) {
     }
 
-    public function urlPolicy(bool $blockPrivateNetworks = false): UrlPolicy
+    /**
+     * @param null|callable(string): list<string> $resolver host name → IP addresses (default: system DNS)
+     */
+    public function urlPolicy(bool $blockPrivateNetworks = false, ?callable $resolver = null): UrlPolicy
     {
-        return new UrlPolicy($this->allowedTargets, $blockPrivateNetworks);
+        return new UrlPolicy($this->allowedTargets, $blockPrivateNetworks, $resolver);
     }
 
     /**

@@ -44,6 +44,13 @@ class Page2Pdf extends BaseConfig
     /** Also refuse URLs that resolve to private (RFC 1918 / ULA) addresses. */
     public bool $blockPrivateNetworks = false;
 
+    /**
+     * DEVELOPMENT ONLY: "host=target,…" pairs the URL check resolves as their
+     * target, e.g. "wq-invoices.localhost=nginx" (see App\Libraries\DevHostResolver
+     * and docker/compose.dev-lemp.yaml). Set outside development, every render fails.
+     */
+    public ?string $devHostMap = null;
+
     /** Directory for the concurrency lock files (no document data is written there). */
     public string $lockDir = WRITEPATH . 'locks';
 
@@ -64,6 +71,7 @@ class Page2Pdf extends BaseConfig
         $this->requireHttps         = self::bool('PAGE2PDF_REQUIRE_HTTPS') ?? $this->requireHttps;
         $this->blockPrivateNetworks = self::bool('PAGE2PDF_BLOCK_PRIVATE_NETWORKS') ?? $this->blockPrivateNetworks;
         $this->lockDir              = self::str('PAGE2PDF_LOCK_DIR') ?? $this->lockDir;
+        $this->devHostMap           = self::str('PAGE2PDF_DEV_HOST_MAP');
     }
 
     public function maxBodyBytes(): int

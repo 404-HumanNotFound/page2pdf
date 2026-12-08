@@ -8,7 +8,8 @@ services:
     image: gotenberg/gotenberg:${GOTENBERG_VERSION:-9.11.0}-chromium
     command:
       - gotenberg
-      - --api-timeout=30s
+      # Short, so the off-origin redirect test (which waits out the timeout) stays quick.
+      - --api-timeout=10s
       - --chromium-deny-list=^(?!(?:https?|wss?|data|blob):|file:///tmp/).*
       - --chromium-deny-private-ips=true
       # The test hosts live on this private network; the allow-list lets only them through.

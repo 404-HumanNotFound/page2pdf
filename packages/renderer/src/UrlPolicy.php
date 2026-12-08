@@ -216,8 +216,12 @@ final class UrlPolicy
         return (ord($bin[$bytes]) & $mask) === (ord($netBin[$bytes]) & $mask);
     }
 
-    /** @return list<string> */
-    private static function systemResolver(string $host): array
+    /**
+     * The default resolver: A records via gethostbynamel(), AAAA via DNS.
+     *
+     * @return list<string>
+     */
+    public static function systemResolver(string $host): array
     {
         $ips = gethostbynamel($host) ?: [];
         $aaaa = @dns_get_record($host, DNS_AAAA) ?: [];

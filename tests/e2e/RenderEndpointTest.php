@@ -79,6 +79,10 @@ final class RenderEndpointTest extends TestCase
             'PAGE2PDF_MAX_BODY_MB'     => '1',
             'PAGE2PDF_REQUIRE_HTTPS'   => 'false',
             'PAGE2PDF_LOCK_DIR'        => self::$dir . '/locks',
+            // A developer .env may set this, and in production it fails every render
+            // closed. CI4's DotEnv replaces empty values, so unset it with "null",
+            // which env() reads as null.
+            'PAGE2PDF_DEV_HOST_MAP'    => 'null',
         ] + getenv();
         // EGPCS fills $_ENV from the process environment, so CI4's DotEnv (which only
         // fills empty $_ENV entries) can't replace these values with the developer .env.

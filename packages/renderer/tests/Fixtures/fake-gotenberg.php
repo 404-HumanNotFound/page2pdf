@@ -46,6 +46,18 @@ switch ($mode) {
         http_response_code(400);
         echo "Invalid form data: form field 'extraHttpHeaders' is invalid (got '" . ($m[1] ?? '') . "')";
         return true;
+    case 'origin503':
+        http_response_code(503);
+        echo "The expression 'window.location.origin === \"https://app.example.com\"' (waitForExpression) did not become true within the time limit. Increase it with --api-timeout (API_TIMEOUT)";
+        return true;
+    case 'forbidden403':
+        http_response_code(403);
+        echo 'Forbidden';
+        return true;
+    case 'auth401':
+        http_response_code(401);
+        echo 'Unauthorized';
+        return true;
     case 'fail400':
         http_response_code(400);
         echo 'Invalid form data: page https://secret.example.com/x?access_token=abc123 failed';
@@ -53,6 +65,10 @@ switch ($mode) {
     case 'timeout503':
         http_response_code(503);
         echo 'Service Unavailable: time limit exceeded';
+        return true;
+    case 'deadline503':
+        http_response_code(503);
+        echo 'The request exceeded the time limit. Increase it with --api-timeout, or reduce the workload.';
         return true;
     case 'busy503':
         http_response_code(503);
