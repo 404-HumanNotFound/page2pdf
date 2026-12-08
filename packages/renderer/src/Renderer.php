@@ -6,8 +6,10 @@ namespace Page2Pdf\Renderer;
 
 use CurlHandle;
 use Gotenberg\Gotenberg;
+use Gotenberg\Modules\ChromiumCookie;
 use Gotenberg\Modules\ChromiumPdf;
 use Gotenberg\PaperSize;
+use Gotenberg\SameSite;
 use Gotenberg\Stream;
 use Page2Pdf\Renderer\Exception\InvalidOptionsException;
 use Page2Pdf\Renderer\Exception\RendererUnavailableException;
@@ -84,6 +86,11 @@ final class Renderer
      * Renders a URL. Refused unless the policy allows it; the policy's
      * normalised URL is what is sent.
      *
+     * Credentials, when given, go only to the target URL's origin: each header
+     * carries a Gotenberg scope built here from the normalised URL, and cookies
+     * are host-only, Secure, HttpOnly and SameSite=Lax. Other hosts the page
+     * loads from, and redirect targets, never receive them.
+     *
      * @param callable(int $status, ?int $contentLength): void $onStart
      * @param callable(string $chunk): bool                    $onChunk
      *
@@ -96,6 +103,7 @@ final class Renderer
         callable $onStart,
         callable $onChunk,
         ?string $traceId = null,
+        #[\SensitiveParameter] ?Credentials $credentials = null,
     ): StreamResult {
         foreach (['header' => $options->headerHtml, 'footer' => $options->footerHtml] as $which => $template) {
             if ($template !== null && self::usesUrlPlaceholder($template)) {
@@ -106,7 +114,27 @@ final class Renderer
         $normalised = $policy->check($url);
         $builder    = $this->builder($options, $traceId);
 
-        return $this->send($builder->url($normalised), $onStart, $onChunk);
+        if ($credentials !== null && ! $credentials->isEmpty()) {
+            $host = (string) parse_url($normalised, PHP_URL_HOST);
+            if ($credentials->headers() !== []) {
+                $scope   = self::originScope($host);
+                $headers = [];
+                foreach ($credentials->headers() as $name => $value) {
+                    $headers[$name] = $value . ';scope=' . $scope;
+                }
+                $builder->extraHttpHeaders($headers);
+            }
+            if ($credentials->cookies() !== []) {
+                $builder->cookies(...array_map(
+                    static fn (array $c): ChromiumCookie => new ChromiumCookie($c['name'], $c['value'], $host, $c['path'], true, true, SameSite::Lax),
+                    $credentials->cookies(),
+                ));
+            }
+        } else {
+            $credentials = null;
+        }
+
+        return $this->send($builder->url($normalised), $onStart, $onChunk, $credentials);
     }
 
     /**
@@ -143,6 +171,18 @@ final class Renderer
     public static function usesUrlPlaceholder(string $template): bool
     {
         return preg_match('/class\s*=\s*(?:"[^"]*\burl\b[^"]*"|\'[^\']*\burl\b[^\']*\'|url\b)/i', $template) === 1;
+    }
+
+    /**
+     * Gotenberg scope (a Go RE2 pattern matched against each request URL) for
+     * the https origin of $host on port 443, the only form UrlPolicy allows.
+     * Every non-alphanumeric character is escaped, which RE2 accepts.
+     */
+    public static function originScope(string $host): string
+    {
+        $escaped = preg_replace('/[^A-Za-z0-9]/', '\\\\$0', $host) ?? '';
+
+        return '^https://' . $escaped . '(?::443)?(?:[/?#]|$)';
     }
 
     public static function isAssetName(string $name): bool
@@ -194,8 +234,12 @@ final class Renderer
      * @param callable(int, ?int): void $onStart
      * @param callable(string): bool    $onChunk
      */
-    private function send(RequestInterface $request, callable $onStart, callable $onChunk): StreamResult
+    private function send(RequestInterface $request, callable $onStart, callable $onChunk, #[\SensitiveParameter] ?Credentials $credentials = null): StreamResult
     {
+        // Gotenberg's error bodies can echo form fields, credentials included,
+        // and curl messages can carry anything: scrub before anything is reported.
+        $clean = static fn (string $m): string => self::redact($credentials?->scrub($m) ?? $m);
+
         $body = $request->getBody();
         $body->rewind();
         $size = $body->getSize();
@@ -274,7 +318,7 @@ final class Renderer
                 return new StreamResult($bytes, $contentLength, StreamResult::LENGTH_MISMATCH, "received $bytes of $contentLength bytes");
             }
             if ($errno !== 0) {
-                return new StreamResult($bytes, $contentLength, StreamResult::UPSTREAM_FAILED, self::redact($curlErr));
+                return new StreamResult($bytes, $contentLength, StreamResult::UPSTREAM_FAILED, $clean($curlErr));
             }
             if ($contentLength !== null && $bytes !== $contentLength) {
                 return new StreamResult($bytes, $contentLength, StreamResult::LENGTH_MISMATCH, "received $bytes of $contentLength bytes");
@@ -287,10 +331,11 @@ final class Renderer
             throw new RenderTimeoutException(sprintf('The render did not finish within %d seconds.', $this->config->renderTimeout));
         }
         if ($errno !== 0 && $status === 0) {
-            throw new RendererUnavailableException('The renderer could not be reached: ' . self::redact($curlErr));
+            throw new RendererUnavailableException('The renderer could not be reached: ' . $clean($curlErr));
         }
 
-        $detail = self::redact(trim(preg_replace('/\s+/', ' ', $errorBody) ?? ''));
+        // With credentials, Gotenberg's body is never reported: it can quote them.
+        $detail = $credentials === null ? $clean(trim(preg_replace('/\s+/', ' ', $errorBody) ?? '')) : '';
         // Gotenberg answers 503 when its own --api-timeout expires (including a
         // waitForSelector that never matched).
         if ($status === 503 && ($elapsed >= $this->config->renderTimeout - 1 || preg_match('/time limit|timed? ?out|deadline/i', $errorBody) === 1)) {

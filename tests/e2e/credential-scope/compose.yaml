@@ -1,0 +1,36 @@
+# Throwaway stack for CredentialScopeTest: a real Gotenberg and an nginx "target"
+# that answers as app.test, sub.app.test and other.test over HTTPS (self-signed),
+# logging only the credentials it receives. Started and removed by the test.
+name: p2p-credential-scope
+
+services:
+  gotenberg:
+    image: gotenberg/gotenberg:${GOTENBERG_VERSION:-9.11.0}-chromium
+    command:
+      - gotenberg
+      - --api-timeout=30s
+      - --chromium-deny-list=^(?!(?:https?|wss?|data|blob):|file:///tmp/).*
+      - --chromium-deny-private-ips=true
+      # The test hosts live on this private network; the allow-list lets only them through.
+      - --chromium-allow-list=^https://(app|sub\.app|other)\.test(:|/|$)
+      - --chromium-ignore-certificate-errors=true
+      - --chromium-shared-browser-context=false
+      - --chromium-debug-protocol=false
+      - --log-level=info
+      - --api-disable-download-from
+      - --webhook-disable
+    ports:
+      - "127.0.0.1:${P2P_SCOPE_GOTENBERG_PORT:-3998}:3000"
+    networks: [scope]
+
+  target:
+    image: nginx:stable
+    volumes:
+      - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - ${P2P_SCOPE_CERT_DIR:?}:/certs:ro
+    networks:
+      scope:
+        aliases: [app.test, sub.app.test, other.test]
+
+networks:
+  scope: {}

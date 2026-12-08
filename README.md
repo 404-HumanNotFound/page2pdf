@@ -36,6 +36,16 @@ PAGE2PDF_PEPPER=... php spark page2pdf:create-key reporting-app \
 
 It prints the key once (`p2p_<keyId>_<secret>`; send it to the caller out of band) and the entry to add to `auth.json`, which stores only `HMAC-SHA256(secret, PAGE2PDF_PEPPER)`. The file is read on every request: disabling or removing an entry revokes at once. Any unreadable file, bad JSON or bad pattern fails closed (500 for every call). Keep `auth.json` outside the web root.
 
+To let a caller forward credentials in URL mode (see [Credentials](#credentials-url-mode)), name each header and cookie it may send:
+
+```bash
+PAGE2PDF_PEPPER=... php spark page2pdf:create-key wq-invoices \
+    --target '^https://wq\.example\.com/.*$' \
+    --credential-header Authorization --credential-cookie ci_session
+```
+
+That adds `"allow-credentials": true`, `"credential-headers": ["Authorization"]` and `"credential-cookies": ["ci_session"]` to the entry. Keys without them forward nothing. Header names match case-insensitively, cookie names exactly.
+
 ## API
 
 `POST /v1/render` — `Authorization: Bearer <key>`, `Content-Type: application/json`, optional `X-Request-Id`.
@@ -50,11 +60,50 @@ It prints the key once (`p2p_<keyId>_<secret>`; send it to the caller out of ban
 }
 ```
 
-URL mode: `"source": { "type": "url", "url": "https://app.example.com/x?access_token=…" }`.
+URL mode: `"source": { "type": "url", "url": "https://app.example.com/x" }`, optionally with `credentials` (below).
 
-Success: `200 application/pdf`, streamed, with `Content-Length` (treat a short body as an error), `Content-Disposition: inline; filename=…`, `X-Request-Id`. Errors are `application/problem+json`: 400 invalid body/options, 401 key, 403 target not allowed (or plain HTTP), 413 too large, 422 page failed to render, 429 rate limit (`Retry-After`), 502 renderer unavailable, 503 all render slots busy (`Retry-After`), 504 render timeout.
+Success: `200 application/pdf`, streamed, with `Content-Length` (treat a short body as an error), `Content-Disposition: inline; filename=…`, `X-Request-Id`. Errors are `application/problem+json`: 400 invalid body/options (or a credential name the key may not forward), 401 key, 403 target not allowed, plain HTTP, or credentials from a key without `allow-credentials`, 413 too large, 422 page failed to render, 429 rate limit (`Retry-After`), 502 renderer unavailable, 503 all render slots busy (`Retry-After`), 504 render timeout.
 
 `GET /v1/health` — `{"status":"ok","renderer":"up"}` (200) or 503.
+
+### Credentials (URL mode)
+
+page2pdf doesn't know any app's login scheme. It forwards whatever headers and cookies the caller gives it, **only to the target URL's origin**, so Chromium sees the page as the signed-in user:
+
+```json
+{
+  "source": {
+    "type": "url",
+    "url": "https://app.example.com/invoices/42/print",
+    "credentials": {
+      "headers": { "Authorization": "Bearer eyJ…" },
+      "cookies": [ { "name": "ci_session", "value": "abc…", "path": "/" } ]
+    }
+  }
+}
+```
+
+- **Where they go:** headers carry a Gotenberg scope that page2pdf builds from the normalised target (`^https://app\.example\.com(?::443)?(?:[/?#]|$)`). Cookies are host-only, `Secure`, `HttpOnly` and `SameSite=Lax` on the target host. Images, scripts and other remote URLs the page references still load, subject to Gotenberg's deny lists, but get no credentials. Neither do redirect targets on other hosts. Like any browser cookie, a cookie also goes to the same host on another port.
+- **What's refused (400):**
+  - credentials in HTML mode;
+  - more than 10 headers or 10 cookies;
+  - control characters, including CR/LF;
+  - a header value containing `;scope=`;
+  - the headers `Host`, `Cookie`, `Content-Length`, `Content-Type`, `Transfer-Encoding`, `Connection`, `Keep-Alive`, `Upgrade`, `TE`, `Trailer`, `Expect`, `Origin`, `Referer`, `Proxy-*` and `Sec-*`;
+  - cookie values outside RFC 6265 cookie-octets.
+- **Isolation:** each conversion has its own browser context (`--chromium-shared-browser-context=false`, pinned in `docker/compose.yaml`), so nothing carries over to the next render.
+- **No traces:** errors name the field, never the value. With credentials, Gotenberg's error body (which can quote form fields) is never reported, and any credential value is scrubbed from messages. Logs show only counts (`mode=url+cred:h1c1`).
+
+**Send the narrowest credential you have.** Forwarding a credential lends page2pdf the user's access for as long as that credential lives:
+
+| Credential | Exposure while in flight |
+| --- | --- |
+| One-time print token (header or cookie, never in the URL): single use, about 60 s, bound to one path and user | one page, once |
+| OAuth access token (leave enough life for the render; some clients reject near-expiry tokens without a session) | the token's TTL |
+| Session cookie | the whole session; the render may also rotate the session ID or touch "last active" |
+| `Authorization: Basic …` | the password, indefinitely: last resort |
+
+**Answer 401 or 403, not a redirect to a login page**, when a print request isn't authenticated. A 4xx/5xx main page fails the render (422). A redirect to a login page would render the login page.
 
 ## Settings (`.env`)
 
@@ -76,6 +125,7 @@ The last five are additions to the spec's list.
 
 ## Security notes
 
+- **Forwarded credentials**: see [Credentials](#credentials-url-mode). The Docker test `tests/e2e/CredentialScopeTest.php` checks, against a real Gotenberg, that they reach the target origin only and never a subdomain, another host, a redirect target or a `fetch()`, and that the next render starts clean. Keep `--chromium-debug-protocol` off: it logs cookie and header values in full. `deploy/php/page2pdf-fpm.conf` sets `zend.exception_ignore_args` so stack traces carry no arguments.
 - **URL mode**: the API normalises the URL (https, lowercase host, no userinfo, port 443), matches it against the key's `allowed-targets` (PCRE, `D` modifier), and refuses hosts resolving to loopback, link-local or metadata addresses. Gotenberg runs with `--chromium-deny-private-ips`, which applies to every page, redirect and subresource, with DNS-rebinding pinning. That covers the spec's open question on redirects for internal addresses. Redirects to other *public* hosts outside the allow-list are not yet blocked.
 - **File reads**: Gotenberg's `--chromium-deny-list` refuses every scheme except http(s), ws(s), data, blob and its own `file:///tmp/`. Keep ws(s): Gotenberg's pinning proxy checks each HTTPS CONNECT as `wss://host/`.
 - The `url` header/footer placeholder is refused for URL renders. Query strings are redacted from error messages. Logs hold only request ID, key ID, sizes, duration, status and outcome.
@@ -89,4 +139,4 @@ vendor/bin/phpunit                    # all suites
 vendor/bin/phpunit --testsuite E2E    # needs Gotenberg on 127.0.0.1:3000 (skipped otherwise)
 ```
 
-The renderer suite runs against a fake Gotenberg (`php -S`). The E2E suite runs the real API under PHP's built-in server against the real Gotenberg.
+The renderer suite runs against a fake Gotenberg (`php -S`). The E2E suite runs the real API under PHP's built-in server against the real Gotenberg. `CredentialScopeTest` starts its own Docker stack (Gotenberg plus an HTTPS nginx target, `tests/e2e/credential-scope/`) and removes it afterwards. It's skipped without Docker, or with `P2P_E2E_SKIP_DOCKER=1`.

@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Libraries;
 
 use App\Libraries\Exceptions\ApiProblem;
+use Page2Pdf\Renderer\Credentials;
 use Page2Pdf\Renderer\Exception\InvalidOptionsException;
 use Page2Pdf\Renderer\Renderer;
 use Page2Pdf\Renderer\RenderOptions;
@@ -26,6 +27,8 @@ final readonly class RenderRequest
         public ?string $html = null,
         public array $assets = [],
         public ?string $url = null,
+        /** URL renders only; forwarded to the target origin alone. */
+        public ?Credentials $credentials = null,
     ) {
     }
 
@@ -69,6 +72,9 @@ final readonly class RenderRequest
     /** @param array<string, mixed> $source */
     private static function html(array $source, RenderOptions $options): self
     {
+        if (array_key_exists('credentials', $source)) {
+            throw self::bad('credentials are only accepted for URL renders.');
+        }
         self::onlyKeys($source, ['type', 'html', 'assets'], 'source');
         if (! isset($source['html']) || ! is_string($source['html']) || $source['html'] === '') {
             throw self::bad('source.html must be a non-empty string.');
@@ -100,12 +106,27 @@ final readonly class RenderRequest
     /** @param array<string, mixed> $source */
     private static function url(array $source, RenderOptions $options): self
     {
-        self::onlyKeys($source, ['type', 'url'], 'source');
+        self::onlyKeys($source, ['type', 'url', 'credentials'], 'source');
         if (! isset($source['url']) || ! is_string($source['url']) || $source['url'] === '') {
             throw self::bad('source.url must be a non-empty string.');
         }
 
-        return new self(self::TYPE_URL, $options, url: $source['url']);
+        $credentials = null;
+        if (array_key_exists('credentials', $source)) {
+            if (! is_array($source['credentials']) || ($source['credentials'] !== [] && array_is_list($source['credentials']))) {
+                throw self::bad('source.credentials must be an object.');
+            }
+            try {
+                $credentials = Credentials::fromArray($source['credentials']);
+            } catch (InvalidOptionsException $e) {
+                throw self::bad($e->getMessage());
+            }
+            if ($credentials->isEmpty()) {
+                $credentials = null;
+            }
+        }
+
+        return new self(self::TYPE_URL, $options, url: $source['url'], credentials: $credentials);
     }
 
     /**

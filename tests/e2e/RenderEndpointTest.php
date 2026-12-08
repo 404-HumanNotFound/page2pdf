@@ -21,6 +21,7 @@ final class RenderEndpointTest extends TestCase
     private static string $dir = '';
     private static string $key = '';
     private static string $limitedKey = '';
+    private static string $credentialsKey = '';
 
     public static function setUpBeforeClass(): void
     {
@@ -34,7 +35,7 @@ final class RenderEndpointTest extends TestCase
         mkdir(self::$dir . '/locks', 0700, true);
 
         $keys = [];
-        foreach (['main' => 60, 'limited' => 2] as $name => $rate) {
+        foreach (['main' => 60, 'limited' => 2, 'credentials' => 60] as $name => $rate) {
             $id     = substr(str_shuffle(str_repeat('ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789', 2)), 0, 12);
             $secret = rtrim(strtr(base64_encode(random_bytes(32)), '+/', '-_'), '=');
             $keys[] = [
@@ -45,7 +46,19 @@ final class RenderEndpointTest extends TestCase
                 'rateLimit'       => $rate,
                 'enabled'         => true,
             ];
-            $name === 'main' ? self::$key = "p2p_{$id}_{$secret}" : self::$limitedKey = "p2p_{$id}_{$secret}";
+            $key = "p2p_{$id}_{$secret}";
+            match ($name) {
+                'main'        => self::$key = $key,
+                'limited'     => self::$limitedKey = $key,
+                'credentials' => self::$credentialsKey = $key,
+            };
+            if ($name === 'credentials') {
+                $keys[array_key_last($keys)] += [
+                    'allow-credentials'  => true,
+                    'credential-headers' => ['Authorization'],
+                    'credential-cookies' => ['ci_session'],
+                ];
+            }
         }
         file_put_contents(self::$dir . '/auth.json', json_encode(['keys' => $keys]));
 
@@ -56,7 +69,9 @@ final class RenderEndpointTest extends TestCase
         self::$base = "http://127.0.0.1:$port";
 
         $root = dirname(__DIR__, 2);
-        $env  = getenv() + [
+        // The test's values first: with +, the left operand wins, and CI4's test bootstrap
+        // has already loaded any developer .env into getenv().
+        $env  = [
             'CI_ENVIRONMENT'           => 'production',
             'PAGE2PDF_RENDERER_URL'    => $renderer,
             'PAGE2PDF_AUTH_CONFIG'     => self::$dir . '/auth.json',
@@ -64,8 +79,10 @@ final class RenderEndpointTest extends TestCase
             'PAGE2PDF_MAX_BODY_MB'     => '1',
             'PAGE2PDF_REQUIRE_HTTPS'   => 'false',
             'PAGE2PDF_LOCK_DIR'        => self::$dir . '/locks',
-        ];
-        $cmd = [PHP_BINARY, '-S', "127.0.0.1:$port", '-t', "$root/public", "$root/vendor/codeigniter4/framework/system/rewrite.php"];
+        ] + getenv();
+        // EGPCS fills $_ENV from the process environment, so CI4's DotEnv (which only
+        // fills empty $_ENV entries) can't replace these values with the developer .env.
+        $cmd = [PHP_BINARY, '-d', 'variables_order=EGPCS', '-S', "127.0.0.1:$port", '-t', "$root/public", "$root/vendor/codeigniter4/framework/system/rewrite.php"];
         self::$server = proc_open($cmd, [0 => ['pipe', 'r'], 1 => ['file', self::$dir . '/server.log', 'a'], 2 => ['file', self::$dir . '/server.log', 'a']], $pipes, "$root/public", $env);
 
         for ($i = 0; $i < 50; $i++) {
@@ -227,5 +244,49 @@ final class RenderEndpointTest extends TestCase
         }
         $this->assertSame(200, $r['status'], $r['body']);
         $this->assertStringStartsWith('%PDF-', $r['body']);
+    }
+
+    public function testCredentialsRefusedForKeyWithoutPermission(): void
+    {
+        $r = $this->render(['source' => ['type' => 'url', 'url' => 'https://example.com/', 'credentials' => ['headers' => ['Authorization' => 'Bearer e2e-s3cr3t']]]]);
+        $this->assertProblem(403, $r);
+        $this->assertStringNotContainsString('e2e-s3cr3t', $r['body']);
+    }
+
+    public function testUnlistedCredentialNameRefused(): void
+    {
+        $r = $this->render(['source' => ['type' => 'url', 'url' => 'https://example.com/', 'credentials' => ['headers' => ['X-Api-Key' => 'e2e-s3cr3t']]]], self::$credentialsKey);
+        $this->assertProblem(400, $r);
+        $this->assertStringContainsString('X-Api-Key', $r['body']);
+        $this->assertStringNotContainsString('e2e-s3cr3t', $r['body']);
+
+        $r = $this->render(['source' => ['type' => 'url', 'url' => 'https://example.com/', 'credentials' => ['cookies' => [['name' => 'other', 'value' => 'e2e-s3cr3t']]]]], self::$credentialsKey);
+        $this->assertProblem(400, $r);
+    }
+
+    public function testCredentialsRefusedForHtmlRenders(): void
+    {
+        $this->assertProblem(400, $this->render(['source' => ['type' => 'html', 'html' => '<p>x</p>', 'credentials' => ['headers' => ['Authorization' => 'Bearer t']]]], self::$credentialsKey));
+    }
+
+    public function testUrlRenderWithCredentialsLogsNoValues(): void
+    {
+        $secret = 'e2e-s3cr3t-' . bin2hex(random_bytes(4));
+        $r      = $this->render(['source' => [
+            'type'        => 'url',
+            'url'         => 'https://example.com/',
+            'credentials' => ['headers' => ['Authorization' => "Bearer $secret"], 'cookies' => [['name' => 'ci_session', 'value' => $secret]]],
+        ]], self::$credentialsKey, ['X-Request-Id: e2e-cred-' . substr($secret, -8)]);
+        if ($r['status'] === 422 || $r['status'] === 403) {
+            $this->markTestSkipped('No outbound internet from the renderer: ' . $r['body']);
+        }
+        $this->assertSame(200, $r['status'], $r['body']);
+        $this->assertStringStartsWith('%PDF-', $r['body']);
+
+        $log = (string) @file_get_contents(dirname(__DIR__, 2) . '/writable/logs/log-' . date('Y-m-d') . '.log');
+        $this->assertStringContainsString('requestId=e2e-cred-' . substr($secret, -8) . ' key=', $log);
+        $this->assertMatchesRegularExpression('/requestId=e2e-cred-' . substr($secret, -8) . ' .*mode=url\+cred:h1c1/', $log);
+        $this->assertStringNotContainsString($secret, $log);
+        $this->assertStringNotContainsString($secret, (string) file_get_contents(self::$dir . '/server.log'));
     }
 }

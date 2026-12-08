@@ -29,6 +29,45 @@ final class RenderRequestTest extends CIUnitTestCase
         $this->assertSame('https://a.example.com/', $r->url);
     }
 
+    public function testUrlWithCredentials(): void
+    {
+        $r = RenderRequest::fromJson(json_encode(['source' => [
+            'type'        => 'url',
+            'url'         => 'https://a.example.com/',
+            'credentials' => ['headers' => ['Authorization' => 'Bearer t'], 'cookies' => [['name' => 'sid', 'value' => 'v']]],
+        ]]));
+        $this->assertSame(['Authorization'], $r->credentials->headerNames());
+        $this->assertSame(['sid'], $r->credentials->cookieNames());
+    }
+
+    public function testUrlWithoutOrEmptyCredentials(): void
+    {
+        $this->assertNull(RenderRequest::fromJson('{"source":{"type":"url","url":"https://a.example.com/"}}')->credentials);
+        $this->assertNull(RenderRequest::fromJson('{"source":{"type":"url","url":"https://a.example.com/","credentials":{}}}')->credentials);
+    }
+
+    public function testCredentialsRefusedForHtml(): void
+    {
+        try {
+            RenderRequest::fromJson('{"source":{"type":"html","html":"x","credentials":{"headers":{"Authorization":"Bearer t"}}}}');
+            $this->fail('expected 400');
+        } catch (ApiProblem $p) {
+            $this->assertSame(400, $p->status);
+            $this->assertStringContainsString('only accepted for URL renders', $p->getMessage());
+        }
+    }
+
+    public function testInvalidCredentialsNeverQuoteValues(): void
+    {
+        try {
+            RenderRequest::fromJson(json_encode(['source' => ['type' => 'url', 'url' => 'https://a.example.com/', 'credentials' => ['headers' => ['Authorization' => "Bearer s3cr3t;scope=.*"]]]]));
+            $this->fail('expected 400');
+        } catch (ApiProblem $p) {
+            $this->assertSame(400, $p->status);
+            $this->assertStringNotContainsString('s3cr3t', $p->getMessage());
+        }
+    }
+
     public static function invalidBodies(): iterable
     {
         yield ['not json'];
@@ -41,6 +80,9 @@ final class RenderRequestTest extends CIUnitTestCase
         yield ['{"source":{"type":"html","html":"x","assets":{"a.png":"***"}}}'];
         yield ['{"source":{"type":"html","html":"x"},"options":{"extraHttpHeaders":{}}}'];
         yield ['{"source":{"type":"url"}}'];
+        yield ['{"source":{"type":"url","url":"https://a.example.com/","credentials":"Bearer x"}}'];
+        yield ['{"source":{"type":"url","url":"https://a.example.com/","credentials":{"headers":{"Host":"x"}}}}'];
+        yield ['{"source":{"type":"url","url":"https://a.example.com/","credentials":{"cookies":[{"name":"a","value":"b","domain":"evil.example"}]}}}'];
     }
 
     /**

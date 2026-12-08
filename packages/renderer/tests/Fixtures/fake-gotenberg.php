@@ -39,6 +39,13 @@ if ($mode === 'echo') {
 }
 
 switch ($mode) {
+    case 'fail400echo':
+        // Real Gotenberg quotes a rejected form field back in its 400 body.
+        $raw = (string) file_get_contents('php://input');
+        preg_match('/name="extraHttpHeaders"\r\n\r\n(.*?)\r\n--/s', $raw, $m);
+        http_response_code(400);
+        echo "Invalid form data: form field 'extraHttpHeaders' is invalid (got '" . ($m[1] ?? '') . "')";
+        return true;
     case 'fail400':
         http_response_code(400);
         echo 'Invalid form data: page https://secret.example.com/x?access_token=abc123 failed';

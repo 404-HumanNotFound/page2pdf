@@ -5,6 +5,7 @@ declare(strict_types=1);
 use App\Libraries\Auth\ApiKeyAuthenticator;
 use App\Libraries\Exceptions\ApiProblem;
 use CodeIgniter\Test\CIUnitTestCase;
+use Page2Pdf\Renderer\Credentials;
 
 /**
  * @internal
@@ -106,6 +107,51 @@ final class ApiKeyAuthenticatorTest extends CIUnitTestCase
 
         unlink($this->file);
         $this->assertStatus(500, fn () => $this->auth('Bearer ' . $this->key()));
+    }
+
+    public function testCredentialPolicyDefaultsToNothing(): void
+    {
+        $p = $this->auth('Bearer ' . $this->key());
+        $this->assertFalse($p->allowCredentials);
+        $this->assertSame([], $p->credentialHeaders);
+        $this->assertSame([], $p->credentialCookies);
+        $p->assertCredentialsAllowed(Credentials::none());
+        $this->assertStatus(403, static fn () => $p->assertCredentialsAllowed(Credentials::fromArray(['headers' => ['Authorization' => 'Bearer t']])));
+    }
+
+    public function testCredentialPolicy(): void
+    {
+        $this->write([$this->entry(['allow-credentials' => true, 'credential-headers' => ['Authorization'], 'credential-cookies' => ['ci_session']])]);
+        $p = $this->auth('Bearer ' . $this->key());
+
+        $this->assertTrue($p->allowCredentials);
+        // Header names match case-insensitively, cookie names exactly.
+        $p->assertCredentialsAllowed(Credentials::fromArray(['headers' => ['authorization' => 'Bearer t'], 'cookies' => [['name' => 'ci_session', 'value' => 'v']]]));
+        $this->assertStatus(400, static fn () => $p->assertCredentialsAllowed(Credentials::fromArray(['headers' => ['X-Api-Key' => 'k']])));
+        $this->assertStatus(400, static fn () => $p->assertCredentialsAllowed(Credentials::fromArray(['cookies' => [['name' => 'CI_SESSION', 'value' => 'v']]])));
+    }
+
+    public function testListedNamesWithoutAllowCredentialsAreStillRefused(): void
+    {
+        $this->write([$this->entry(['credential-headers' => ['Authorization']])]);
+        $p = $this->auth('Bearer ' . $this->key());
+        $this->assertStatus(403, static fn () => $p->assertCredentialsAllowed(Credentials::fromArray(['headers' => ['Authorization' => 'Bearer t']])));
+    }
+
+    public function testInvalidCredentialPolicyFailsClosed(): void
+    {
+        foreach ([
+            ['allow-credentials' => 'yes'],
+            ['credential-headers' => 'Authorization'],
+            ['credential-headers' => ['Bad Name']],
+            ['credential-headers' => ['Host']],
+            ['credential-headers' => ['Proxy-Authorization']],
+            ['credential-cookies' => [['ci_session']]],
+            ['credential-cookies' => ['a;b']],
+        ] as $over) {
+            $this->write([$this->entry($over)]);
+            $this->assertStatus(500, fn () => $this->auth('Bearer ' . $this->key()));
+        }
     }
 
     public function testMissingPepperFailsClosed(): void

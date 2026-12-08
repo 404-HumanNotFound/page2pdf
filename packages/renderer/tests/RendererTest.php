@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Page2Pdf\Renderer\Tests;
 
+use Page2Pdf\Renderer\Credentials;
 use Page2Pdf\Renderer\Exception\InvalidOptionsException;
 use Page2Pdf\Renderer\Exception\RendererUnavailableException;
 use Page2Pdf\Renderer\Exception\RenderFailedException;
@@ -182,6 +183,101 @@ final class RendererTest extends TestCase
         self::assertTrue(Renderer::usesUrlPlaceholder("<span class='x url'></span>"));
         self::assertTrue(Renderer::usesUrlPlaceholder('<span class=url></span>'));
         self::assertFalse(Renderer::usesUrlPlaceholder('<span class="pageNumber"></span>'));
+    }
+
+    private function url(string $mode, ?Credentials $credentials, string $url = 'https://app.example.com/invoices/1'): string
+    {
+        $out = '';
+        ($this->renderer())->streamUrl(
+            $url,
+            new UrlPolicy(['^https://app\.example\.com/.*$'], false, static fn (): array => ['93.184.216.34']),
+            new RenderOptions(),
+            static function (): void {},
+            static function (string $c) use (&$out): bool { $out .= $c; return true; },
+            $mode,
+            $credentials,
+        );
+
+        return $out;
+    }
+
+    private static function credentials(): Credentials
+    {
+        return Credentials::fromArray([
+            'headers' => ['Authorization' => 'Bearer s3cr3t'],
+            'cookies' => [['name' => 'ci_session', 'value' => 'cookie-s3cr3t'], ['name' => 'pref', 'value' => 'x', 'path' => '/invoices']],
+        ]);
+    }
+
+    public function testUrlCredentialsAreScopedToTheTargetOrigin(): void
+    {
+        $data = json_decode(substr($this->url('echo', self::credentials()), 9), true);
+
+        self::assertSame('https://app.example.com/invoices/1', $data['fields']['url']);
+        self::assertSame(
+            ['Authorization' => 'Bearer s3cr3t;scope=^https://app\\.example\\.com(?::443)?(?:[/?#]|$)'],
+            json_decode($data['fields']['extraHttpHeaders'], true),
+        );
+        self::assertSame([
+            ['name' => 'ci_session', 'value' => 'cookie-s3cr3t', 'domain' => 'app.example.com', 'path' => '/', 'secure' => true, 'httpOnly' => true, 'sameSite' => 'Lax'],
+            ['name' => 'pref', 'value' => 'x', 'domain' => 'app.example.com', 'path' => '/invoices', 'secure' => true, 'httpOnly' => true, 'sameSite' => 'Lax'],
+        ], json_decode($data['fields']['cookies'], true));
+    }
+
+    public function testScopeUsesTheNormalisedHost(): void
+    {
+        $data = json_decode(substr($this->url('echo', self::credentials(), 'https://APP.Example.com:443/invoices/1'), 9), true);
+
+        self::assertStringEndsWith(';scope=^https://app\\.example\\.com(?::443)?(?:[/?#]|$)', json_decode($data['fields']['extraHttpHeaders'], true)['Authorization']);
+        self::assertSame('app.example.com', json_decode($data['fields']['cookies'], true)[0]['domain']);
+    }
+
+    public function testUrlWithoutCredentialsSendsNone(): void
+    {
+        foreach ([null, Credentials::none()] as $credentials) {
+            $data = json_decode(substr($this->url('echo', $credentials), 9), true);
+            self::assertArrayNotHasKey('extraHttpHeaders', $data['fields']);
+            self::assertArrayNotHasKey('cookies', $data['fields']);
+        }
+    }
+
+    public function testOriginScope(): void
+    {
+        self::assertSame('^https://app\\.example\\.com(?::443)?(?:[/?#]|$)', Renderer::originScope('app.example.com'));
+        self::assertSame('^https://my\\-app\\.example\\.com(?::443)?(?:[/?#]|$)', Renderer::originScope('my-app.example.com'));
+
+        // The same pattern in PCRE: the origin matches; look-alikes, subdomains and other ports do not.
+        $re = '~' . Renderer::originScope('app.example.com') . '~D';
+        self::assertSame(1, preg_match($re, 'https://app.example.com/x'));
+        self::assertSame(1, preg_match($re, 'https://app.example.com'));
+        self::assertSame(1, preg_match($re, 'https://app.example.com?x=1'));
+        self::assertSame(0, preg_match($re, 'https://app.example.com.evil.net/x'));
+        self::assertSame(0, preg_match($re, 'https://appXexample.com/x'));
+        self::assertSame(0, preg_match($re, 'https://sub.app.example.com/x'));
+        self::assertSame(0, preg_match($re, 'https://app.example.com:8443/x'));
+        self::assertSame(0, preg_match($re, 'http://app.example.com/x'));
+        self::assertSame(0, preg_match($re, 'https://evil.net/?u=https://app.example.com/'));
+    }
+
+    public function testRenderFailureNeverQuotesCredentials(): void
+    {
+        try {
+            $this->url('fail400echo', self::credentials());
+            self::fail('expected exception');
+        } catch (RenderFailedException $e) {
+            self::assertStringNotContainsString('s3cr3t', $e->getMessage());
+            self::assertSame('The page failed to load or render.', $e->getMessage());
+        }
+    }
+
+    public function testRenderFailureDetailIsKeptWithoutCredentials(): void
+    {
+        try {
+            $this->url('fail400echo', null);
+            self::fail('expected exception');
+        } catch (RenderFailedException $e) {
+            self::assertStringContainsString('Invalid form data', $e->getMessage());
+        }
     }
 
     public function testHealth(): void

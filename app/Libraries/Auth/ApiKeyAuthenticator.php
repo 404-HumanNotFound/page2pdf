@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace App\Libraries\Auth;
 
 use App\Libraries\Exceptions\ApiProblem;
+use Page2Pdf\Renderer\Credentials;
 use Page2Pdf\Renderer\Exception\ConfigurationException;
 use Page2Pdf\Renderer\UrlPolicy;
 
@@ -52,11 +53,19 @@ final class ApiKeyAuthenticator implements Authenticator
             throw self::unauthorized();
         }
 
-        return new Principal($keyId, $entry['name'], $entry['allowedTargets'], $entry['rateLimit']);
+        return new Principal(
+            $keyId,
+            $entry['name'],
+            $entry['allowedTargets'],
+            $entry['rateLimit'],
+            $entry['allowCredentials'],
+            $entry['credentialHeaders'],
+            $entry['credentialCookies'],
+        );
     }
 
     /**
-     * @return array<string, array{name: string, secretHash: string, allowedTargets: list<string>, rateLimit: int, enabled: bool}>
+     * @return array<string, array{name: string, secretHash: string, allowedTargets: list<string>, rateLimit: int, enabled: bool, allowCredentials: bool, credentialHeaders: list<string>, credentialCookies: list<string>}>
      */
     public function loadKeys(): array
     {
@@ -120,16 +129,53 @@ final class ApiKeyAuthenticator implements Authenticator
                 throw self::misconfigured("Key $id: name must be a string.");
             }
 
+            $allowCredentials = $entry['allow-credentials'] ?? false;
+            if (! is_bool($allowCredentials)) {
+                throw self::misconfigured("Key $id: allow-credentials must be true or false.");
+            }
+            $credentialHeaders = self::nameList($entry, 'credential-headers', $id, true);
+            $credentialCookies = self::nameList($entry, 'credential-cookies', $id, false);
+
             $keys[$id] = [
-                'name'           => $name,
-                'secretHash'     => $hash,
-                'allowedTargets' => $targets,
-                'rateLimit'      => $rate,
-                'enabled'        => $enabled,
+                'name'              => $name,
+                'secretHash'        => $hash,
+                'allowedTargets'    => $targets,
+                'rateLimit'         => $rate,
+                'enabled'           => $enabled,
+                'allowCredentials'  => $allowCredentials,
+                'credentialHeaders' => $credentialHeaders,
+                'credentialCookies' => $credentialCookies,
             ];
         }
 
         return $keys;
+    }
+
+    /**
+     * A list of header or cookie names a key may forward. Fails closed on
+     * anything that is not a list of HTTP tokens, or on a header that can
+     * never be forwarded.
+     *
+     * @param array<string, mixed> $entry
+     *
+     * @return list<string>
+     */
+    private static function nameList(array $entry, string $field, string $id, bool $headers): array
+    {
+        $names = $entry[$field] ?? [];
+        if (! is_array($names) || ! array_is_list($names)) {
+            throw self::misconfigured("Key $id: $field must be a list.");
+        }
+        foreach ($names as $i => $name) {
+            if (! is_string($name) || ! Credentials::isToken($name) || strlen($name) > Credentials::MAX_HEADER_NAME) {
+                throw self::misconfigured("Key $id: $field #$i is not a valid name.");
+            }
+            if ($headers && Credentials::isRefusedHeader($name)) {
+                throw self::misconfigured("Key $id: $field #$i names a header that can never be forwarded.");
+            }
+        }
+
+        return $names;
     }
 
     private static function unauthorized(): ApiProblem

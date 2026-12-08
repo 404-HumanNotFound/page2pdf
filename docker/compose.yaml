@@ -27,6 +27,13 @@ services:
       # If a target app is internal, add a tightly anchored
       # --chromium-allow-list=^https://app\.internal(/|$) rather than turning this off.
       - --chromium-deny-private-ips=${GOTENBERG_DENY_PRIVATE_IPS:-true}
+      # Forwarded credentials (API source.credentials) must never outlive their
+      # conversion: keep each conversion in its own browser context (the default,
+      # pinned here), and never log DevTools traffic, which quotes cookies and
+      # headers whole.
+      - --chromium-shared-browser-context=false
+      - --chromium-debug-protocol=false
+      - --log-level=info
       - --chromium-max-concurrency=${GOTENBERG_MAX_CONCURRENCY:-4}
       - --chromium-max-queue-size=${GOTENBERG_MAX_QUEUE:-20}
       - --api-body-limit=${GOTENBERG_BODY_LIMIT:-16MB}

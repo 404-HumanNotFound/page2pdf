@@ -76,6 +76,9 @@ class Render extends Controller
                 $policy = $principal->urlPolicy($config->blockPrivateNetworks);
                 // Refuse early, before taking a render slot. The renderer checks again.
                 $policy->check((string) $render->url);
+                if ($render->credentials !== null) {
+                    $principal->assertCredentialsAllowed($render->credentials);
+                }
                 foreach ([$render->options->headerHtml, $render->options->footerHtml] as $template) {
                     if ($template !== null && Renderer::usesUrlPlaceholder($template)) {
                         throw new ApiProblem(400, 'Bad Request', 'The url placeholder is not allowed in header or footer templates for URL renders.');
@@ -113,14 +116,15 @@ class Render extends Controller
 
             try {
                 $result = $render->type === RenderRequest::TYPE_URL
-                    ? $renderer->streamUrl((string) $render->url, $policy, $render->options, $onStart, $onChunk, $requestId)
+                    ? $renderer->streamUrl((string) $render->url, $policy, $render->options, $onStart, $onChunk, $requestId, $render->credentials)
                     : $renderer->streamHtml((string) $render->html, $render->assets, $render->options, $onStart, $onChunk, $requestId);
 
                 $outcome = $result->outcome . ($result->error !== null ? ': ' . $result->error : '');
-                $this->logRequest($requestId, $keyId, $render->type, $bytesIn, $result->bytes, $started, 200, $outcome, ! $result->isComplete());
+                $this->logRequest($requestId, $keyId, self::mode($render), $bytesIn, $result->bytes, $started, 200, $outcome, ! $result->isComplete());
             } catch (Throwable $e) {
                 $problem = self::problemFor($e);
-                $this->logRequest($requestId, $keyId, $render->type, $bytesIn, 0, $started, $problem->status, 'failed: ' . Renderer::redact($e->getMessage()), true);
+                $message = $render->credentials?->scrub($e->getMessage()) ?? $e->getMessage();
+                $this->logRequest($requestId, $keyId, self::mode($render), $bytesIn, 0, $started, $problem->status, 'failed: ' . Renderer::redact($message), true);
                 if (! $response->hasStarted()) {
                     $response->removeHeader('Content-Disposition');
                     Problem::apply($response, $problem, $requestId);
@@ -130,6 +134,12 @@ class Render extends Controller
                 $slots->release();
             }
         });
+    }
+
+    /** Log label: the source type, plus credential counts (never names or values). */
+    private static function mode(RenderRequest $render): string
+    {
+        return $render->credentials === null ? $render->type : $render->type . '+cred:' . $render->credentials->summary();
     }
 
     private static function problemFor(Throwable $e): ApiProblem
