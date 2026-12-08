@@ -46,20 +46,18 @@ PAGE2PDF_PEPPER=... php spark page2pdf:create-key wq-invoices \
 
 That adds `"allow-credentials": true`, `"credential-headers": ["Authorization"]` and `"credential-cookies": ["ci_session"]` to the entry. Keys without them forward nothing. Header names match case-insensitively, cookie names exactly.
 
-### Local development (lemp-development)
+### Local development
 
-To render sites served by the lemp-development nginx (`https://<site>.localhost`) by URL, two dev-only settings work together:
+To render sites served by the a docker based development nginx (`https://<site>.localhost`) by URL, two dev-only settings work together:
 
 1. **Gotenberg** (`docker/.env`) adds `compose.dev-lemp.yaml`. It joins the `lemp-development_lemp` network, maps each site to the `nginx` container, allow-lists those sites (they would otherwise be refused as private addresses) and ignores certificate errors, because the sites use the local development CA:
    ```
    COMPOSE_FILE=compose.yaml:compose.dev-lemp.yaml
-   GOTENBERG_DEV_HOST_RULES='MAP wq-invoices.localhost nginx'
-   GOTENBERG_DEV_ALLOW_LIST='^https://wq-invoices\.localhost(:|/|$)'
+   GOTENBERG_DEV_HOST_RULES='MAP site.localhost nginx'
+   GOTENBERG_DEV_ALLOW_LIST='^https://.*\.localhost(:|/|$)'
    ```
    Then run `docker compose -p page2pdf-renderer up -d --wait` from `docker/`. Keep the single quotes: Compose would otherwise expand the `$`.
-2. **The API** (`.env`): `PAGE2PDF_DEV_HOST_MAP=wq-invoices.localhost=nginx`. Inside the PHP containers every `*.localhost` name is loopback, which the URL check always refuses. This resolves the listed hosts as the nginx container instead. Loopback, link-local and metadata addresses stay refused. It's honoured only when `CI_ENVIRONMENT=development`; set anywhere else, every render fails closed (500).
-
-To add a site: append `, MAP cs.localhost nginx` to the rules, use `^https://(wq-invoices|cs)\.localhost(:|/|$)` for the allow-list, add `,cs.localhost=nginx` to the map, and give the key a matching `allowed-targets` entry.
+2. **The API** (`.env`): `PAGE2PDF_DEV_HOST_MAP=site.localhost=nginx`. Inside the PHP containers every `*.localhost` name is loopback, which the URL check always refuses. This resolves the listed hosts as the nginx container instead. Loopback, link-local and metadata addresses stay refused. It's honoured only when `CI_ENVIRONMENT=development`; set anywhere else, every render fails closed (500).
 
 While the overlay is on:
 - **Only listed sites load as pages.** Gotenberg's allow-list restricts which URLs may be rendered, so dev URL renders of any other site get 403. The E2E URL tests skip.
