@@ -48,7 +48,7 @@ That adds `"allow-credentials": true`, `"credential-headers": ["Authorization"]`
 
 ### Local development
 
-To render sites served by the a docker based development nginx (`https://<site>.localhost`) by URL, two dev-only settings work together:
+To render sites served by a Docker-based development nginx (`https://<site>.localhost`) by URL, two dev-only settings work together:
 
 1. **Gotenberg** (`docker/.env`) adds `compose.dev-lemp.yaml`. It joins the `lemp-development_lemp` network, maps each site to the `nginx` container, allow-lists those sites (they would otherwise be refused as private addresses) and ignores certificate errors, because the sites use the local development CA:
    ```
@@ -81,9 +81,9 @@ Never use either setting in production.
 
 URL mode: `"source": { "type": "url", "url": "https://app.example.com/x" }`, optionally with `credentials` (below).
 
-Success: `200 application/pdf`, streamed, with `Content-Length` (treat a short body as an error), `Content-Disposition: inline; filename=…`, `X-Request-Id`. Errors are `application/problem+json`: 400 invalid body/options (or a credential name the key may not forward), 401 key, 403 target not allowed, plain HTTP, or credentials from a key without `allow-credentials`, 413 too large, 422 page failed to render, 429 rate limit (`Retry-After`), 502 renderer unavailable, 503 all render slots busy (`Retry-After`), 504 render timeout.
+Success: `200 application/pdf`, streamed, with `Content-Length` (treat a short body as an error), `Content-Disposition: inline; filename=…`, `X-Request-Id`. Errors are `application/problem+json`: 400 invalid body/options (or a credential name the key may not forward), 401 key, 403 target not allowed, plain HTTP, or credentials from a key without `allow-credentials`, 404 unknown path, 413 too large, 422 page failed to render, 429 rate limit (`Retry-After`), 502 renderer unavailable, 503 all render slots busy (`Retry-After`), 504 render timeout.
 
-`GET /v1/health` — `{"status":"ok","renderer":"up"}` (200) or 503.
+`GET /v1/health` — `{"status":"ok","renderer":"up"}` (200) or `{"status":"degraded","renderer":"down"}` (503).
 
 `GET /v1/capabilities` — `Authorization: Bearer <key>`. The rules a render request must meet, and the calling key's own policy, so a client can refuse a bad request before sending it and choose its timeout. `200 application/json`, `Cache-Control: private, max-age=300`; it has its own limit of 30 reads a minute per key, separate from renders. Errors as for `/v1/render` (401, 403 for plain HTTP, 429).
 
@@ -174,13 +174,13 @@ The cost: the failure waits out Gotenberg's `--api-timeout` (30 s by default), a
 | `PAGE2PDF_QUEUE_WAIT` | `10` | Seconds to wait for a render slot before 503 |
 | `PAGE2PDF_REQUIRE_HTTPS` | `true` | Refuse plain HTTP (set `false` only locally) |
 | `PAGE2PDF_BLOCK_PRIVATE_NETWORKS` | `false` | API-side refusal of RFC 1918/ULA targets too (Gotenberg already refuses them by default) |
-
-The last five are additions to the spec's list.
+| `PAGE2PDF_LOCK_DIR` | `writable/locks` | Render-slot lock files (empty; no document data) |
+| `PAGE2PDF_DEV_HOST_MAP` | none | Development only, see [Local development](#local-development) |
 
 ## Security notes
 
 - **Forwarded credentials**: see [Credentials](#credentials-url-mode). The Docker test `tests/e2e/CredentialScopeTest.php` checks, against a real Gotenberg, that they reach the target origin only and never a subdomain, another host, a redirect target or a `fetch()`, and that the next render starts clean. Keep `--chromium-debug-protocol` off: it logs cookie and header values in full. `deploy/php/page2pdf-fpm.conf` sets `zend.exception_ignore_args` so stack traces carry no arguments.
-- **URL mode**: the API normalises the URL (https, lowercase host, no userinfo, port 443), matches it against the key's `allowed-targets` (PCRE, `D` modifier), and refuses hosts resolving to loopback, link-local or metadata addresses. Gotenberg runs with `--chromium-deny-private-ips`, which applies to every page, redirect and subresource, with DNS-rebinding pinning. That covers the spec's open question on redirects for internal addresses. The final page must also stay on the requested origin, so a redirect to any other host, public or private, fails the render (see [Redirects](#redirects-url-mode)). A same-origin redirect to a path outside `allowed-targets` is not caught.
+- **URL mode**: the API normalises the URL (https, lowercase host, no userinfo, port 443), matches it against the key's `allowed-targets` (PCRE, `D` modifier), and refuses hosts resolving to loopback, link-local or metadata addresses. Gotenberg runs with `--chromium-deny-private-ips`, which applies to every page, redirect and subresource, with DNS-rebinding pinning. The final page must also stay on the requested origin, so a redirect to any other host, public or private, fails the render (see [Redirects](#redirects-url-mode)). A same-origin redirect to a path outside `allowed-targets` is not caught.
 - **File reads**: Gotenberg's `--chromium-deny-list` refuses every scheme except http(s), ws(s), data, blob and its own `file:///tmp/`. Keep ws(s): Gotenberg's pinning proxy checks each HTTPS CONNECT as `wss://host/`.
 - The `url` header/footer placeholder is refused for URL renders. Query strings are redacted from error messages. Logs hold only request ID, key ID, sizes, duration, status and outcome.
 - Unused Gotenberg features (downloadFrom, webhooks, PDF routes and stages) are disabled. The container is read-only with tmpfs `/tmp`, `cap_drop: ALL` and `no-new-privileges`.
