@@ -12,6 +12,10 @@
 # - The allow-list lets only those hosts past --chromium-deny-private-ips, which
 #   stays on, so mysql and the PHP containers on the same network are still refused.
 #   Anchor every alternative, e.g. ^https://(wq-invoices|cs)\.localhost(:|/|$)
+# - The overlay always adds ^file:///tmp/ to that allow-list: once one is set,
+#   Gotenberg applies it to its own working files too, so HTML renders' assets
+#   (<img src="logo.png">) would be blocked. The deny-list in compose.yaml still
+#   refuses every other file:// URL. GOTENBERG_DEV_ALLOW_LIST lists only sites.
 # - The sites use certificates from the local development CA, which Chromium
 #   doesn't trust, hence ignoring certificate errors.
 #
@@ -21,7 +25,7 @@ services:
   renderer:
     environment:
       CHROMIUM_HOST_RESOLVER_RULES: ${GOTENBERG_DEV_HOST_RULES:?set GOTENBERG_DEV_HOST_RULES in docker/.env, e.g. MAP wq-invoices.localhost nginx}
-      CHROMIUM_ALLOW_LIST: ${GOTENBERG_DEV_ALLOW_LIST:?set GOTENBERG_DEV_ALLOW_LIST in docker/.env, e.g. ^https://wq-invoices\.localhost(:|/|$)}
+      CHROMIUM_ALLOW_LIST: '^file:///tmp/|${GOTENBERG_DEV_ALLOW_LIST:?set GOTENBERG_DEV_ALLOW_LIST in docker/.env, e.g. ^https://wq-invoices\.localhost(:|/|$)}'
       CHROMIUM_IGNORE_CERTIFICATE_ERRORS: "true"
     networks: [default, lemp]
 

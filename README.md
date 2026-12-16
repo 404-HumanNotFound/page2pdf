@@ -61,6 +61,7 @@ To render sites served by a Docker-based development nginx (`https://<site>.loca
 
 While the overlay is on:
 - **Only listed sites load as pages.** Gotenberg's allow-list restricts which URLs may be rendered, so dev URL renders of any other site get 403. The E2E URL tests skip.
+- **HTML renders' assets still load.** The allow-list also applies to Gotenberg's own working files, so the overlay adds `^file:///tmp/` to it itself; `GOTENBERG_DEV_ALLOW_LIST` lists only sites. Any other allow-list needs the same exemption.
 - **Redirects to other hosts fail.** An app's login redirect (for example, to `auth-server.localhost`) fails the render with 422, after Gotenberg's timeout (see "Redirects" under URL renders). Apps that answer 401 instead fail at once.
 
 Never use either setting in production.

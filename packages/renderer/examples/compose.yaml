@@ -24,7 +24,9 @@ services:
       # loopback, private, link-local (cloud metadata) or unique-local address.
       # Gotenberg pins the checked address, so DNS rebinding cannot slip past.
       # If a target app is internal, add a tightly anchored
-      # --chromium-allow-list=^https://app\.internal(/|$) rather than turning this off.
+      # --chromium-allow-list=^file:///tmp/|^https://app\.internal(/|$) rather than
+      # turning this off (keep ^file:///tmp/: an allow-list applies to Gotenberg's own
+      # working files too, and without it HTML renders' assets are blocked).
       - --chromium-deny-private-ips=${GOTENBERG_DENY_PRIVATE_IPS:-true}
       # Forwarded credentials (Credentials) must never outlive their conversion:
       # keep each conversion in its own browser context (the default, pinned
