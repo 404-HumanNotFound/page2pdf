@@ -1,0 +1,35 @@
+{
+    "name": "page2pdf/client",
+    "description": "Framework-free PHP client for the page2pdf HTML/URL to PDF API, over cURL or any PSR-18 HTTP client.",
+    "type": "library",
+    "license": "proprietary",
+    "keywords": ["pdf", "page2pdf", "html-to-pdf", "psr-18"],
+    "require": {
+        "php": "^8.1",
+        "ext-json": "*",
+        "ext-mbstring": "*"
+    },
+    "require-dev": {
+        "guzzlehttp/guzzle": "^7.8",
+        "phpunit/phpunit": "^10.5 || ^11.0",
+        "psr/http-client": "^1.0",
+        "psr/http-factory": "^1.0"
+    },
+    "suggest": {
+        "ext-curl": "For the default transport (CurlTransport)",
+        "psr/http-client-implementation": "For Psr18Transport, with psr/http-factory-implementation (e.g. guzzlehttp/guzzle)"
+    },
+    "autoload": {
+        "psr-4": {
+            "Page2Pdf\\Client\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "Page2Pdf\\Client\\Tests\\": "tests/"
+        }
+    },
+    "config": {
+        "sort-packages": true
+    }
+}

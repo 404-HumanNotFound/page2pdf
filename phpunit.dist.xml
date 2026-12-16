@@ -27,6 +27,9 @@
         <testsuite name="Renderer">
             <directory>./packages/renderer/tests</directory>
         </testsuite>
+        <testsuite name="Client">
+            <directory>./packages/client/tests</directory>
+        </testsuite>
         <testsuite name="E2E">
             <directory>./tests/e2e</directory>
         </testsuite>

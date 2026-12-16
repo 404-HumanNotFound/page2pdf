@@ -11,12 +11,19 @@
         "page2pdf/renderer": "@dev"
     },
     "require-dev": {
+        "guzzlehttp/guzzle": "^7.8",
+        "page2pdf/client": "@dev",
         "phpunit/phpunit": "^10.5.16"
     },
     "repositories": [
         {
             "type": "path",
             "url": "packages/renderer",
+            "options": { "symlink": true }
+        },
+        {
+            "type": "path",
+            "url": "packages/client",
             "options": { "symlink": true }
         }
     ],
@@ -32,7 +39,8 @@
     "autoload-dev": {
         "psr-4": {
             "Tests\\Support\\": "tests/_support",
-            "Page2Pdf\\Renderer\\Tests\\": "packages/renderer/tests/"
+            "Page2Pdf\\Renderer\\Tests\\": "packages/renderer/tests/",
+            "Page2Pdf\\Client\\Tests\\": "packages/client/tests/"
         }
     },
     "config": {
