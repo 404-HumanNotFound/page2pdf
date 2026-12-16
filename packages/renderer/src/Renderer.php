@@ -32,7 +32,9 @@ final class Renderer
 {
     public const GOTENBERG_MAJOR = 9;
     public const MAX_ASSETS      = 100;
-    private const RESERVED_NAMES = ['index.html', 'header.html', 'footer.html'];
+    /** Asset name rule; published as 'alnum._-' (first character 'alnum'), at most ASSET_NAME_MAX. */
+    public const ASSET_NAME_MAX  = 128;
+    public const RESERVED_NAMES  = ['index.html', 'header.html', 'footer.html'];
     private const ERROR_BODY_CAP = 4096;
 
     public function __construct(private readonly RendererConfig $config)
@@ -208,7 +210,7 @@ final class Renderer
 
     public static function isAssetName(string $name): bool
     {
-        return preg_match('/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/D', $name) === 1
+        return preg_match('/^[A-Za-z0-9][A-Za-z0-9._-]{0,' . (self::ASSET_NAME_MAX - 1) . '}$/D', $name) === 1
             && ! in_array(strtolower($name), self::RESERVED_NAMES, true);
     }
 

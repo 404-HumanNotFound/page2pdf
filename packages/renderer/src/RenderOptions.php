@@ -19,7 +19,13 @@ final readonly class RenderOptions
     public const DEFAULT_MARGINS = ['top' => '50mm', 'bottom' => '20mm', 'left' => '10mm', 'right' => '10mm'];
     public const MAX_TEMPLATE_BYTES = 1_048_576;
 
-    private const KNOWN_KEYS = [
+    public const MARGIN_SIDES = ['top', 'bottom', 'left', 'right'];
+    public const MARGIN_UNITS = ['mm', 'cm', 'in', 'px', 'pt', 'pc'];
+    public const MAX_SELECTOR_LENGTH = 256;
+    public const FILENAME_MIN = 5;
+    public const FILENAME_MAX = 200;
+
+    public const KNOWN_KEYS = [
         'paper', 'orientation', 'margins', 'headerHtml', 'footerHtml', 'printBackground', 'waitFor', 'filename',
     ];
 
@@ -113,18 +119,18 @@ final readonly class RenderOptions
 
     public static function isCssLength(mixed $value): bool
     {
-        return is_string($value) && preg_match('/^(?:0|\d{1,4}(?:\.\d{1,3})?(?:mm|cm|in|px|pt|pc))$/D', $value) === 1;
+        return is_string($value) && preg_match('/^(?:0|\d{1,4}(?:\.\d{1,3})?(?:' . implode('|', self::MARGIN_UNITS) . '))$/D', $value) === 1;
     }
 
     private static function isSelector(string $value): bool
     {
-        return $value !== '' && strlen($value) <= 256 && preg_match('/[\x00-\x1F\x7F]/', $value) === 0;
+        return $value !== '' && strlen($value) <= self::MAX_SELECTOR_LENGTH && preg_match('/[\x00-\x1F\x7F]/', $value) === 0;
     }
 
     private static function isFilename(string $value): bool
     {
-        return strlen($value) >= 5
-            && strlen($value) <= 200
+        return strlen($value) >= self::FILENAME_MIN
+            && strlen($value) <= self::FILENAME_MAX
             && mb_check_encoding($value, 'UTF-8')
             && preg_match('/[\x00-\x1F\x7F\/\\\\"]/', $value) === 0
             && str_ends_with(strtolower($value), '.pdf')

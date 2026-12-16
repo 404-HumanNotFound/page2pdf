@@ -27,14 +27,21 @@ final class Credentials
     public const MAX_COOKIE_VALUE  = 4096;
     public const MAX_COOKIE_PATH   = 256;
 
+    /** Published names for the character rules below (GET /v1/capabilities). */
+    public const NAME_CHARSET         = 'rfc9110-token';
+    public const COOKIE_VALUE_CHARSET = 'rfc6265-cookie-octet';
+
+    /** RFC 6265 cookie-octet: no controls, spaces, quotes, commas, semicolons or backslashes. */
+    private const COOKIE_VALUE_PATTERN = '/^[\x21\x23-\x2B\x2D-\x3A\x3C-\x5B\x5D-\x7E]*$/D';
+
     /** Header names a caller may never forward (lowercase). */
-    private const REFUSED_HEADERS = [
+    public const REFUSED_HEADERS = [
         'host', 'cookie', 'content-length', 'content-type', 'transfer-encoding', 'connection',
         'keep-alive', 'upgrade', 'te', 'trailer', 'expect', 'origin', 'referer',
     ];
 
     /** Prefixes of header names a caller may never forward (lowercase). */
-    private const REFUSED_PREFIXES = ['proxy-', 'sec-'];
+    public const REFUSED_PREFIXES = ['proxy-', 'sec-'];
 
     /**
      * @param array<string, string>                                   $headers name → value
@@ -122,8 +129,7 @@ final class Credentials
                 throw new InvalidOptionsException("credentials.cookies[$i].name must be a token of at most " . self::MAX_HEADER_NAME . ' characters.');
             }
             $value = $cookie['value'] ?? null;
-            // RFC 6265 cookie-octet: no controls, spaces, quotes, commas, semicolons or backslashes.
-            if (! is_string($value) || strlen($value) > self::MAX_COOKIE_VALUE || preg_match('/^[\x21\x23-\x2B\x2D-\x3A\x3C-\x5B\x5D-\x7E]*$/D', $value) !== 1) {
+            if (! is_string($value) || strlen($value) > self::MAX_COOKIE_VALUE || preg_match(self::COOKIE_VALUE_PATTERN, $value) !== 1) {
                 throw new InvalidOptionsException("The $name cookie value must be at most " . self::MAX_COOKIE_VALUE . ' bytes of cookie-safe characters.');
             }
             $path = $cookie['path'] ?? '/';

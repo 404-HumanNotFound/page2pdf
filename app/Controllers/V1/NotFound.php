@@ -19,7 +19,7 @@ class NotFound extends Controller
     {
         return Problem::apply(
             $this->response,
-            new ApiProblem(404, 'Not Found', 'Use POST /v1/render or GET /v1/health.'),
+            new ApiProblem(404, 'Not Found', 'Use POST /v1/render, GET /v1/health or GET /v1/capabilities.'),
             RequestId::from($this->request),
         );
     }

@@ -12,10 +12,19 @@ use CodeIgniter\HTTP\RequestInterface;
  */
 final class RequestId
 {
+    public const MAX_LENGTH = 128;
+    /** Published name of the allowed characters: letters, digits, dot, underscore, colon, dash. */
+    public const CHARSET = 'alnum._:-';
+
+    public static function isValid(string $id): bool
+    {
+        return preg_match('/^[A-Za-z0-9._:-]{1,' . self::MAX_LENGTH . '}$/D', $id) === 1;
+    }
+
     public static function from(RequestInterface $request): string
     {
         $given = $request->getHeaderLine('X-Request-Id');
-        if ($given !== '' && preg_match('/^[A-Za-z0-9._:-]{1,128}$/D', $given) === 1) {
+        if ($given !== '' && self::isValid($given)) {
             return $given;
         }
 

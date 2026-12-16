@@ -85,6 +85,34 @@ Success: `200 application/pdf`, streamed, with `Content-Length` (treat a short b
 
 `GET /v1/health` — `{"status":"ok","renderer":"up"}` (200) or 503.
 
+`GET /v1/capabilities` — `Authorization: Bearer <key>`. The rules a render request must meet, and the calling key's own policy, so a client can refuse a bad request before sending it and choose its timeout. `200 application/json`, `Cache-Control: private, max-age=300`; it has its own limit of 30 reads a minute per key, separate from renders. Errors as for `/v1/render` (401, 403 for plain HTTP, 429).
+
+```json
+{
+  "version": 1,
+  "requestId":   { "maxLength": 128, "charset": "alnum._:-" },
+  "request":     { "maxBodyBytes": 10485760 },
+  "options":     { "keys": ["paper", "…"], "paper": ["A4", "A3", "Letter", "Legal"], "orientation": ["portrait", "landscape"],
+                   "marginSides": ["top", "bottom", "left", "right"], "marginUnits": ["mm", "cm", "in", "px", "pt", "pc"],
+                   "waitFor": { "keywords": ["load", "networkidle"], "selectorMaxLength": 256 },
+                   "templateMaxBytes": 1048576, "filename": { "minLength": 5, "maxLength": 200, "extension": ".pdf" },
+                   "defaults": { "paper": "A4", "orientation": "portrait", "margins": { "top": "50mm", "…": "…" }, "…": "…" } },
+  "assets":      { "max": 100, "nameMaxLength": 128, "nameCharset": "alnum._-", "nameFirst": "alnum",
+                   "reservedNames": ["index.html", "header.html", "footer.html"] },
+  "credentials": { "maxHeaders": 10, "maxCookies": 10, "maxNameLength": 64, "nameCharset": "rfc9110-token",
+                   "maxHeaderValueBytes": 8192, "maxCookieValueBytes": 4096, "maxCookiePathLength": 256,
+                   "refusedHeaders": ["host", "…"], "refusedHeaderPrefixes": ["proxy-", "sec-"],
+                   "cookieValueCharset": "rfc6265-cookie-octet" },
+  "timeouts":    { "renderSeconds": 30, "queueWaitSeconds": 10, "suggestedClientSeconds": 45 },
+  "key":         { "id": "…", "name": "reporting-app", "rateLimitPerMinute": 60, "allowCredentials": true,
+                   "credentialHeaders": ["Authorization"], "credentialCookies": ["ci_session"] }
+}
+```
+
+Every value is read from the constant or setting that enforces it (`App\Libraries\CapabilitiesDocument`). Character rules are published as names, never patterns: a client maps the names it knows to its own checks, and skips a check it doesn't recognise. `suggestedClientSeconds` is queue wait + render timeout + 5. A client should treat the document as advisory, to refuse early, and still accept page2pdf's answer as final.
+
+**Not published:** the key's `allowed-targets` (a leaked key would otherwise map internal hosts), any other key, secret hashes, the pepper, the key file path, the renderer's address and credentials, `PAGE2PDF_MAX_CONCURRENCY`, `PAGE2PDF_REQUIRE_HTTPS`, `PAGE2PDF_BLOCK_PRIVATE_NETWORKS` and the dev host map.
+
 ### Credentials (URL mode)
 
 page2pdf doesn't know any app's login scheme. It forwards whatever headers and cookies the caller gives it, **only to the target URL's origin**, so Chromium sees the page as the signed-in user:

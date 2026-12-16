@@ -235,6 +235,27 @@ final class RenderEndpointTest extends TestCase
         $this->assertStringNotContainsString('root:x:0', $r['body']);
     }
 
+    public function testCapabilitiesNeedAKey(): void
+    {
+        $this->assertProblem(401, $this->call('GET', '/v1/capabilities'));
+        $this->assertProblem(401, $this->call('GET', '/v1/capabilities', null, ['Authorization: Bearer p2p_nope']));
+    }
+
+    public function testCapabilitiesDescribeTheRulesAndTheKeysOwnPolicy(): void
+    {
+        $r = $this->call('GET', '/v1/capabilities', null, ['Authorization: Bearer ' . self::$credentialsKey, 'X-Request-Id: e2e-caps-1']);
+
+        $this->assertSame(200, $r['status'], $r['body']);
+        $this->assertSame('private, max-age=300', $r['headers']['cache-control']);
+        $this->assertSame('e2e-caps-1', $r['headers']['x-request-id']);
+        $doc = json_decode($r['body'], true);
+        $this->assertSame(1, $doc['version']);
+        $this->assertSame(1024 * 1024, $doc['request']['maxBodyBytes'], 'PAGE2PDF_MAX_BODY_MB=1 in this suite');
+        $this->assertSame('credentials', $doc['key']['name']);
+        $this->assertSame(['Authorization'], $doc['key']['credentialHeaders']);
+        $this->assertStringNotContainsString('example', $r['body'], 'allowed-targets are never published');
+    }
+
     public function testUnknownRouteIsProblemJson(): void
     {
         $this->assertProblem(404, $this->call('GET', '/v1/nope'));

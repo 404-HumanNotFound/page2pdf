@@ -19,14 +19,17 @@ final class RateLimiter
     }
 
     /**
+     * @param string $bucket throttle bucket ('rate' = renders); each bucket is counted separately
+     * @param string $limit  the refusal's wording, with %d for the limit
+     *
      * @throws ApiProblem 429 with Retry-After
      */
-    public function hit(string $keyId, int $perMinute): void
+    public function hit(string $keyId, int $perMinute, string $bucket = 'rate', string $limit = 'render %d documents a minute'): void
     {
-        if (! $this->throttler->check('p2p_rate_' . $keyId, $perMinute, MINUTE)) {
+        if (! $this->throttler->check('p2p_' . $bucket . '_' . $keyId, $perMinute, MINUTE)) {
             $retry = max(1, $this->throttler->getTokenTime());
 
-            throw new ApiProblem(429, 'Too Many Requests', "This API key may render $perMinute documents a minute.", ['Retry-After' => (string) $retry]);
+            throw new ApiProblem(429, 'Too Many Requests', 'This API key may ' . sprintf($limit, $perMinute) . '.', ['Retry-After' => (string) $retry]);
         }
     }
 }
