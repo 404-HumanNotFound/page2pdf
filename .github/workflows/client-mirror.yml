@@ -1,0 +1,77 @@
+# Publishes packages/client to its read-only mirror, 404-HumanNotFound/page2pdf-client,
+# so Composer projects can require page2pdf/client without cloning page2pdf.
+#
+#   push to main touching packages/client  ->  mirror main (history of packages/client only)
+#   tag client-vX.Y.Z                       ->  mirror tag vX.Y.Z (Composer version X.Y.Z)
+#
+# The split is deterministic, so mirror main only ever fast-forwards; it is never force-pushed.
+# Edit the code here, never in the mirror.
+#
+# Setup (once): create the empty mirror repository; add a deploy key with write access to it
+# and its private key to this repository as the secret CLIENT_MIRROR_DEPLOY_KEY.
+name: Mirror page2pdf/client
+
+on:
+  push:
+    branches: [main]
+    paths: ['packages/client/**']
+    tags: ['client-v*'] # path filters are not applied to tag pushes
+  workflow_dispatch:
+
+concurrency:
+  group: client-mirror
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  MIRROR: git@github.com:404-HumanNotFound/page2pdf-client.git
+
+jobs:
+  mirror:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Check the release tag matches the client version
+        if: startsWith(github.ref, 'refs/tags/client-v')
+        run: |
+          version="${GITHUB_REF_NAME#client-v}"
+          if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::Tag $GITHUB_REF_NAME is not client-vMAJOR.MINOR.PATCH"; exit 1
+          fi
+          if ! grep -q "public const VERSION = '$version';" packages/client/src/Page2PdfClient.php; then
+            echo "::error::Page2PdfClient::VERSION is not $version"; exit 1
+          fi
+          if ! grep -q "^## $version " packages/client/CHANGELOG.md; then
+            echo "::error::CHANGELOG.md has no '## $version' entry"; exit 1
+          fi
+
+      - name: Split packages/client
+        run: |
+          git config user.name "page2pdf mirror"
+          git config user.email "mirror@users.noreply.github.com"
+          git subtree split --prefix=packages/client -b client-split
+          git log --oneline -1 client-split
+
+      - name: Push to the mirror
+        env:
+          DEPLOY_KEY: ${{ secrets.CLIENT_MIRROR_DEPLOY_KEY }}
+        run: |
+          if [ -z "$DEPLOY_KEY" ]; then
+            echo "::error::Secret CLIENT_MIRROR_DEPLOY_KEY is not set"; exit 1
+          fi
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$DEPLOY_KEY" > ~/.ssh/mirror_key
+          chmod 600 ~/.ssh/mirror_key
+          ssh-keyscan -t ed25519 github.com >> ~/.ssh/known_hosts 2>/dev/null
+          export GIT_SSH_COMMAND="ssh -i ~/.ssh/mirror_key -o IdentitiesOnly=yes"
+
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            git push "$MIRROR" "client-split:refs/tags/v${GITHUB_REF_NAME#client-v}"
+          else
+            git push "$MIRROR" client-split:refs/heads/main
+          fi

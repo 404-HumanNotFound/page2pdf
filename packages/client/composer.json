@@ -3,7 +3,17 @@
     "description": "Framework-free PHP client for the page2pdf HTML/URL to PDF API, over cURL or any PSR-18 HTTP client.",
     "type": "library",
     "license": "proprietary",
-    "keywords": ["pdf", "page2pdf", "html-to-pdf", "psr-18"],
+    "keywords": [
+        "pdf",
+        "page2pdf",
+        "html-to-pdf",
+        "psr-18"
+    ],
+    "homepage": "https://github.com/404-HumanNotFound/page2pdf/tree/main/packages/client",
+    "support": {
+        "issues": "https://github.com/404-HumanNotFound/page2pdf/issues",
+        "source": "https://github.com/404-HumanNotFound/page2pdf/tree/main/packages/client"
+    },
     "require": {
         "php": "^8.1",
         "ext-json": "*",

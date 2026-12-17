@@ -1,5 +1,7 @@
 # page2pdf/client
 
+> **Read-only mirror.** This package is developed in [404-HumanNotFound/page2pdf](https://github.com/404-HumanNotFound/page2pdf) under `packages/client`, and copied here automatically so Composer can install it. Send changes and issues there.
+
 A PHP client for the page2pdf API (`POST /v1/render`, `GET /v1/health`, `GET /v1/capabilities`).
 It is framework-free and dependency-free, uses PSR-4 with one class per file, and supports PHP 8.1+.
 
@@ -11,11 +13,11 @@ Requirements: `ext-json` and `ext-mbstring`. The default transport also needs `e
 
 ## Install
 
-**Composer**, until the package has its own repository, from a checkout of page2pdf next to your project:
+**Composer**, from the mirror repository (not on Packagist):
 
 ```json
-"repositories": [{ "type": "path", "url": "../page2pdf/packages/client", "options": { "symlink": true } }],
-"require": { "page2pdf/client": "@dev" }
+"repositories": [{ "type": "vcs", "url": "https://github.com/404-HumanNotFound/page2pdf-client.git" }],
+"require": { "page2pdf/client": "^3.0" }
 ```
 
 **Without Composer**: copy `autoload.php` and `src/` into your project and require the loader once:

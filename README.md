@@ -10,6 +10,7 @@ Spec: [page2pdf — Service Specification](https://claude.ai/artifact/TN5hZTLqmf
 | --- | --- |
 | `app/` | The API: `Controllers/V1/{Render,Health}.php`, auth (`Libraries/Auth`), limits, problem+json, streaming response |
 | `packages/renderer/` | `page2pdf/renderer`, the framework-independent Composer package that talks to Gotenberg (installed via a path repository) |
+| `packages/client/` | `page2pdf/client`, the PHP client for this API, for the apps that call it. Mirrored read-only to [page2pdf-client](https://github.com/404-HumanNotFound/page2pdf-client) for Composer (see [Releasing page2pdf/client](#releasing-page2pdfclient)) |
 | `docker/` | Compose project for Gotenberg (`compose.yaml`, `compose.basic-auth.yaml`, `.env.example`) |
 | `bin/install-renderer.sh` | Installs/starts Gotenberg and waits until healthy |
 | `deploy/nginx/page2pdf.conf`, `deploy/php/page2pdf-fpm.conf` | Host config: bodies in memory, unbuffered PDF streaming, tmpfs temp dirs |
@@ -195,3 +196,16 @@ vendor/bin/phpunit --testsuite E2E    # needs Gotenberg on 127.0.0.1:3000 (skipp
 ```
 
 The renderer suite runs against a fake Gotenberg (`php -S`). The E2E suite runs the real API under PHP's built-in server against the real Gotenberg. `CredentialScopeTest` starts its own Docker stack (Gotenberg plus an HTTPS nginx target, `tests/e2e/credential-scope/`) and removes it afterwards. It's skipped without Docker, or with `P2P_E2E_SKIP_DOCKER=1`.
+
+## Releasing page2pdf/client
+
+`packages/client` is developed here and published to the read-only mirror [404-HumanNotFound/page2pdf-client](https://github.com/404-HumanNotFound/page2pdf-client) by `.github/workflows/client-mirror.yml`, so other projects can `composer require page2pdf/client` without cloning page2pdf:
+
+- Every push to `main` that touches `packages/client` updates the mirror's `main` (`dev-main` in Composer). The mirror holds only that folder's history and is never force-pushed. Don't commit to it.
+- To release, set `Page2PdfClient::VERSION` and add a `## X.Y.Z — date` entry to `packages/client/CHANGELOG.md`, push to `main`, then tag and push the tag:
+  ```bash
+  git tag client-v3.0.1 && git push origin client-v3.0.1
+  ```
+  The workflow checks that the version and changelog match, then tags the mirror `v3.0.1`. Composer picks it up from the tag.
+
+Set up once: create the empty mirror repository, add a deploy key **with write access** to it, and store that key's private half in this repository as the Actions secret `CLIENT_MIRROR_DEPLOY_KEY`.
